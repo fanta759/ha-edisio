@@ -52,6 +52,7 @@ class FakeDeviceRegistry:
 
     def async_get_or_create(self, **kw):
         self.created.append(kw)
+        return type("DeviceEntry", (), {"id": f"device-{len(self.created)}"})()
 
     def async_remove_device(self, device_id):
         self.removed.append(device_id)
@@ -162,6 +163,35 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e._attr_unique_id for e in self.entities("EdisioBatteryVoltage")],
                          [f"{SWITCH}_battery_voltage"])
         self.assertEqual(self.registry.created[0]["identifiers"], {("edisio", "entry1")})
+
+    async def test_devices_are_linked_to_the_dongle_with_via_device_id(self):
+        dongle, *children = self.registry.created
+        self.assertEqual(len(children), 3)
+        for kwargs in children:
+            self.assertEqual(kwargs["via_device_id"], "device-1")  # l'identifiant de la clé
+            self.assertNotIn("via_device", kwargs)               # paramètre obsolète
+        self.assertEqual({next(iter(k["identifiers"]))[1] for k in children}, {DIMMER, ON_OFF, SWITCH})
+
+    async def test_entities_do_not_declare_the_deprecated_via_device(self):
+        for entity in self.hass.entities:
+            info = entity._attr_device_info
+            self.assertNotIn("via_device", info)
+            self.assertEqual(len(info["identifiers"]), 1)
+
+    async def test_falls_back_to_via_device_on_old_home_assistant(self):
+        class OldRegistry(FakeDeviceRegistry):
+            def async_get_or_create(self, **kw):
+                if "via_device_id" in kw:
+                    raise TypeError("unexpected keyword argument 'via_device_id'")
+                return super().async_get_or_create(**kw)
+
+        old = OldRegistry()
+        integration.dr.async_get = lambda hass: old
+        devices = [integration.DeviceConfig.from_dict(d) for d in device_options()["devices"]]
+        integration._register_devices(self.hass, self.entry, devices)
+        children = old.created[1:]
+        self.assertEqual(len(children), 3)
+        self.assertTrue(all(k["via_device"] == ("edisio", "entry1") for k in children))
 
     async def test_light_reflects_hub_state_and_commands(self):
         lights = {e._attr_unique_id: e for e in self.entities("EdisioLight")}

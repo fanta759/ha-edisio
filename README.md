@@ -85,6 +85,28 @@ Aucune installation de Home Assistant n'est nécessaire (faux modules dans `test
 `scripts/sync_pyedisio.sh` recopie `pyedisio/src/pyedisio` dans le composant : à relancer après
 toute modification de la bibliothèque.
 
+## Dépannage : journaux
+
+Les messages de l'intégration portent le nom `custom_components.edisio`.
+
+1. **Voir les journaux** : *Paramètres → Système → Journaux*. Choisir « Home Assistant Core » dans
+   le sélecteur, filtrer sur `edisio` ; « Afficher les journaux bruts » permet de tout copier.
+   Par défaut, seuls les avertissements et les erreurs sont enregistrés.
+2. **Activer le débogage** (trames reçues, envois, accusés de réception) : *Paramètres → Appareils et
+   services → edisio → menu ⋮ → Activer la journalisation de débogage*, reproduire le problème, puis
+   *Désactiver la journalisation de débogage* : un fichier de journal est téléchargé.
+3. **Ou dans `configuration.yaml`** (redémarrage nécessaire) :
+   ```yaml
+   logger:
+     default: warning
+     logs:
+       custom_components.edisio: debug
+   ```
+4. **En ligne de commande** (HAOS, module *Terminal & SSH*) : `ha core logs | grep -i edisio`.
+
+Les journaux de débogage contiennent les identifiants de vos appareils : masquez-les avant de les
+publier dans un ticket.
+
 ## Provenance et licence
 
 Le protocole a été reconstitué à partir de captures sur du matériel réel et de la lecture des

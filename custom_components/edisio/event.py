@@ -24,7 +24,7 @@ async def async_setup_entry(
         if device.kind == KIND_SWITCH:
             for channel in device.channels:
                 known.add((device.pid, channel))
-                entities.append(EdisioButtonEvent(hub, entry.entry_id, device, channel))
+                entities.append(EdisioButtonEvent(hub, device, channel))
     async_add_entities(entities)
 
     @callback
@@ -34,7 +34,7 @@ async def async_setup_entry(
         if (pid, channel) in known:
             return
         known.add((pid, channel))
-        async_add_entities([EdisioButtonEvent(hub, entry.entry_id, hub.devices[pid], channel)])
+        async_add_entities([EdisioButtonEvent(hub, hub.devices[pid], channel)])
 
     entry.async_on_unload(hub.add_channel_listener(_new_channel))
 
@@ -60,7 +60,7 @@ class EdisioButtonEvent(EventEntity):
     _attr_translation_key = "button"
     _attr_should_poll = False
 
-    def __init__(self, hub: EdisioHub, entry_id: str, device: DeviceConfig, channel: int) -> None:
+    def __init__(self, hub: EdisioHub, device: DeviceConfig, channel: int) -> None:
         self._hub = hub
         self._pid = device.pid
         self._channel = channel
@@ -68,7 +68,7 @@ class EdisioButtonEvent(EventEntity):
         self._attr_translation_placeholders = {"channel": str(channel)}
         # rôle du canal si l'interrupteur est en mode on/off : "on", "off" ou None (TOGGLE seul)
         self._attr_extra_state_attributes = {"channel": channel, "mode2_role": mode2_role(channel)}
-        self._attr_device_info = device_info(entry_id, device)
+        self._attr_device_info = device_info(device)
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

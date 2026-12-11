@@ -17,7 +17,7 @@ async def async_setup_entry(
 ) -> None:
     hub = entry.runtime_data.hub
     async_add_entities(
-        EdisioBatteryVoltage(hub, entry.entry_id, device)
+        EdisioBatteryVoltage(hub, device)
         for device in hub.devices.values()
         if device.kind == KIND_SWITCH
     )
@@ -39,11 +39,11 @@ class EdisioBatteryVoltage(RestoreSensor):
     _attr_suggested_display_precision = 1
     _attr_translation_key = "battery_voltage"
 
-    def __init__(self, hub: EdisioHub, entry_id: str, device: DeviceConfig) -> None:
+    def __init__(self, hub: EdisioHub, device: DeviceConfig) -> None:
         self._hub = hub
         self._pid = device.pid
         self._attr_unique_id = f"{device.pid}_battery_voltage"
-        self._attr_device_info = device_info(entry_id, device)
+        self._attr_device_info = device_info(device)
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

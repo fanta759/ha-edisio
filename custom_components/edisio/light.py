@@ -22,7 +22,7 @@ async def async_setup_entry(
 ) -> None:
     hub = entry.runtime_data.hub
     async_add_entities(
-        EdisioLight(hub, entry.entry_id, device)
+        EdisioLight(hub, device)
         for device in hub.devices.values()
         if device.kind in LIGHT_KINDS
     )
@@ -33,7 +33,7 @@ class EdisioLight(LightEntity):
     _attr_name = None  # le nom de l'entité est celui de l'appareil
     _attr_should_poll = False
 
-    def __init__(self, hub: EdisioHub, entry_id: str, device: DeviceConfig) -> None:
+    def __init__(self, hub: EdisioHub, device: DeviceConfig) -> None:
         self._hub = hub
         self._pid = device.pid
         self._device_name = device.name
@@ -42,7 +42,7 @@ class EdisioLight(LightEntity):
         mode = ColorMode.BRIGHTNESS if self._dimmer else ColorMode.ONOFF
         self._attr_supported_color_modes = {mode}
         self._attr_color_mode = mode
-        self._attr_device_info = device_info(entry_id, device)
+        self._attr_device_info = device_info(device)
 
     @property
     def _light_state(self) -> LightState:

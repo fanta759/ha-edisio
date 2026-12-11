@@ -12,6 +12,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
 from .const import CONF_DEVICES, CONF_PORT, CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL, DOMAIN
+from .entity import MODELS
 from .hub import DeviceConfig, EdisioHub
 from .pyedisio import EdisioClient, open_serial
 
@@ -68,7 +69,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EdisioConfigEntry) -> bo
     )
 
     try:
-        _register_devices(hass, entry, {d.pid for d in devices})
+        _register_devices(hass, entry, devices)
         entry.runtime_data = EdisioRuntime(hub, options_signature(entry.options))
         await hub.async_start()
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -107,16 +108,33 @@ async def _async_update_listener(hass: HomeAssistant, entry: EdisioConfigEntry) 
         await hass.config_entries.async_reload(entry.entry_id)
 
 
-def _register_devices(hass: HomeAssistant, entry: EdisioConfigEntry, pids: set[str]) -> None:
+def _register_devices(
+    hass: HomeAssistant, entry: EdisioConfigEntry, devices: list[DeviceConfig]
+) -> None:
+    """Crée la clé USB puis les appareils qui en dépendent, et retire les appareils supprimés."""
     registry = dr.async_get(hass)
-    registry.async_get_or_create(
+    dongle = registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, entry.entry_id)},
         manufacturer="edisio",
         name="Clé USB edisio",
         model="Clé USB",
     )
-    keep = pids | {entry.entry_id}
+    for device in devices:
+        details = {
+            "config_entry_id": entry.entry_id,
+            "identifiers": {(DOMAIN, device.pid)},
+            "manufacturer": "edisio",
+            "name": device.name,
+            "model": MODELS.get(device.kind),
+            "serial_number": device.pid,
+        }
+        try:
+            registry.async_get_or_create(**details, via_device_id=dongle.id)
+        except TypeError:  # Home Assistant ancien : seul le paramètre via_device existe
+            registry.async_get_or_create(**details, via_device=(DOMAIN, entry.entry_id))
+
+    keep = {d.pid for d in devices} | {entry.entry_id}
     for device_entry in dr.async_entries_for_config_entry(registry, entry.entry_id):
         owned = {ident[1] for ident in device_entry.identifiers if ident[0] == DOMAIN}
         if owned and not owned & keep:

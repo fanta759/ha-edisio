@@ -1,0 +1,31 @@
+"""Constantes de l'intégration edisio (aucune dépendance à Home Assistant)."""
+
+DOMAIN = "edisio"
+
+CONF_PORT = "port"
+CONF_DEVICES = "devices"
+CONF_POLL_INTERVAL = "poll_interval"
+CONF_PID = "pid"
+CONF_KIND = "kind"
+CONF_REMOVE = "remove"
+CONF_BUTTONS = "buttons"
+
+DEFAULT_POLL_INTERVAL = 60  # secondes
+MIN_POLL_INTERVAL = 15
+MAX_POLL_INTERVAL = 3600
+
+KIND_DIMMER = "dimmer"  # variateur (ED-LI-07, MID 0x02)
+KIND_ON_OFF = "on_off"  # module on/off (ED-LI-02, MID 0x06)
+KIND_SWITCH = "switch"  # interrupteur sans fil (boutons, MID 0x01)
+
+LIGHT_KINDS = (KIND_DIMMER, KIND_ON_OFF)
+ALL_KINDS = (KIND_DIMMER, KIND_ON_OFF, KIND_SWITCH)
+
+# Types d'événements des boutons ; l'attribut "action" précise le détail
+# (toggle, on, off, hold, hold_up, hold_down).
+EVENT_TOGGLE = "toggle"
+EVENT_ON = "on"
+EVENT_OFF = "off"
+EVENT_HOLD_START = "hold_start"
+EVENT_HOLD_END = "hold_end"
+BUTTON_EVENT_TYPES = [EVENT_TOGGLE, EVENT_ON, EVENT_OFF, EVENT_HOLD_START, EVENT_HOLD_END]

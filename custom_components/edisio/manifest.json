@@ -1,0 +1,21 @@
+{
+  "domain": "edisio",
+  "name": "edisio",
+  "codeowners": [
+    "@fanta759"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/fanta759/ha-edisio",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/fanta759/ha-edisio/issues",
+  "loggers": [
+    "custom_components.edisio",
+    "custom_components.edisio.pyedisio"
+  ],
+  "requirements": [
+    "pyserial-asyncio-fast>=0.11"
+  ],
+  "version": "0.1.0"
+}

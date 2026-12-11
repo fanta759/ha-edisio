@@ -1,0 +1,95 @@
+# edisio pour Home Assistant
+
+Intégration personnalisée pour la clé USB **edisio** : micro-modules d'éclairage on/off et
+variateurs, et boutons des interrupteurs sans fil. Elle s'appuie sur la bibliothèque
+[`pyedisio`](pyedisio) (copiée dans `custom_components/edisio/pyedisio`, car elle n'est
+pas publiée sur PyPI).
+
+> **État : première version, non essayée sur un vrai Home Assistant.** La logique
+> (`hub.py`) et la bibliothèque sont testées avec un faux dongle reproduisant les
+> comportements constatés sur le matériel. La partie Home Assistant (assistants, entités)
+> n'a été exercée qu'avec de faux modules Home Assistant : elle peut demander des
+> corrections à la première utilisation réelle. Les journaux (`custom_components.edisio`)
+> serviront à les trouver.
+
+## Installation
+
+1. Arrêter tout autre programme qui utilise la clé (démon edisio de Jeedom).
+2. Copier le dossier `custom_components/edisio` dans le dossier `config/custom_components/`
+   de Home Assistant, puis redémarrer. Avec HACS : *Dépôts personnalisés* →
+   `https://github.com/fanta759/ha-edisio`, catégorie *Intégration*.
+3. Brancher la clé sur la machine de Home Assistant (avec une machine virtuelle, transmettre
+   le périphérique USB). Elle apparaît sous `/dev/serial/by-id/usb-FTDI_…`.
+4. *Paramètres → Appareils et services → Ajouter une intégration → edisio*, puis choisir le port.
+
+## Ajouter des appareils
+
+*edisio → Configurer → Ajouter un appareil.* Les modules ne se déclarent pas seuls : appuyez sur
+le bouton **« R »** d'un module, ou sur un bouton d'un interrupteur, puis rouvrez la fenêtre.
+L'appareil entendu apparaît dans la liste (son type est reconnu), il ne reste qu'à lui donner
+un nom. On peut aussi saisir l'identifiant (8 caractères hexadécimaux) à la main.
+
+| Type | Modèles vus | Entités |
+|---|---|---|
+| Variateur | ED-LI-07 | `light` (luminosité) |
+| Module on/off | ED-LI-02 | `light` (marche/arrêt) |
+| Interrupteur sans fil | interrupteurs de 1 à 5 boutons | une entité `event` par bouton et une tension de pile (estimation, désactivée par défaut) |
+
+### Interrupteurs : nombre de boutons
+
+Tous les interrupteurs utilisent la même carte à 8 boutons ; le nombre de boutons réellement
+utilisables **ne peut pas se déduire des trames**, il est donc demandé à l'ajout (et modifiable
+ensuite : *Configurer → Modifier le nombre de boutons d'un interrupteur*). Les entités des boutons
+sont créées d'emblée, avec leurs canaux :
+
+| Boutons | Canaux | Boutons | Canaux |
+|---|---|---|---|
+| 1 | 5 | 4 | 1, 3, 7, 8 |
+| 2 | 4, 6 | 5 | 1, 3, 5, 7, 8 |
+| 3 | 2, 7, 8 | | |
+
+Tous les canaux gèrent le mode TOGGLE. Seuls les canaux 1, 3, 4, 6, 7 et 8 gèrent le mode on/off :
+les canaux **1, 4 et 7 envoient OFF**, les canaux **3, 6 et 8 envoient ON** ; les canaux 2 et 5
+gardent le comportement du mode TOGGLE même en mode on/off (appui court = `toggle`, appui long =
+`hold_start`/`hold_end` avec l'action `hold`). Chaque entité expose les attributs `channel` et `mode2_role` (`on`, `off`
+ou `null`).
+
+## Comportement
+
+* **État des lumières** : les modules n'émettent rien seuls. L'état est relu toutes les
+  60 s (réglable), environ 1 s après chaque appui de bouton, et 1 s après chaque commande.
+* **Variateur** : un nouvel ON sur un variateur déjà allumé le ferait passer à 100 % ; l'intégration
+  vérifie donc l'état avant d'envoyer ON. Allumer sans luminosité rétablit le dernier niveau
+  (mémorisé par le module). Les 65 niveaux réels du module sont respectés (luminosité Home Assistant
+  convertie en pas de 1/64).
+* **Boutons** : l'événement a pour type `toggle`, `on`, `off`, `hold_start` ou `hold_end`, et
+  pour attribut `action` (`toggle`, `on`, `off`, `hold`, `hold_up`, `hold_down`) selon le mode de
+  l'interrupteur (TOGGLE sur tout bouton, ou un bouton ON et un autre OFF). Le matériel n'émet
+  rien au relâchement : `hold_end` arrive 0,6 s après la dernière trame.
+* **Non géré** : les trames « volet roulant » des interrupteurs (`09`/`0A`) sont ignorées ; les
+  paramètres des modules (minuterie, meshing, coupure du mode variateur) ne sont pas accessibles.
+* **Liaison perdue** (clé débranchée) : les lumières passent « indisponibles » et l'intégration
+  se recharge toute seule.
+* Un appui sur un canal **hors de la disposition choisie** (nombre de boutons mal indiqué) crée
+  une entité supplémentaire, mais ce tout premier appui n'est pas rapporté : corrigez le nombre de boutons.
+* **Supprimer** un appareil : depuis sa fiche (Supprimer l'appareil) ou *Configurer → Supprimer
+  des appareils*.
+
+## Tests
+
+```bash
+PYTHONPATH=tests python -m unittest discover -s tests                     # intégration
+cd pyedisio && PYTHONPATH=src:tests python -m unittest discover -s tests   # bibliothèque
+```
+Aucune installation de Home Assistant n'est nécessaire (faux modules dans `tests/ha_stubs.py`).
+`scripts/sync_pyedisio.sh` recopie `pyedisio/src/pyedisio` dans le composant : à relancer après
+toute modification de la bibliothèque.
+
+## Provenance et licence
+
+Le protocole a été reconstitué à partir de captures sur du matériel réel et de la lecture des
+plugins [Jeedom](https://github.com/jeedom/plugin-edisio) (AGPL) et
+Vera (EdisioGateway, MIT ; les noms de commandes en proviennent) ; aucun code n'en a
+été copié.
+
+Licence [MIT](LICENSE) © 2026 Fanta759.

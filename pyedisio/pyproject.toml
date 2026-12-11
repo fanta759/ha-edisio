@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyedisio"
+version = "0.1.6"
+description = "Client asyncio pour la clé USB edisio (boutons, modules on/off et variateurs)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [{name = "Fanta759"}]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/fanta759/ha-edisio"
+Issues = "https://github.com/fanta759/ha-edisio/issues"
+
+[project.optional-dependencies]
+serial = ["pyserial-asyncio-fast>=0.11"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pyedisio = ["py.typed"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "tests"]

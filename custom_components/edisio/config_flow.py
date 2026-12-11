@@ -1,0 +1,363 @@
+"""Assistant de configuration : la clé USB, puis les appareils dans les options."""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.const import CONF_NAME
+from homeassistant.core import callback
+from homeassistant.helpers import selector
+
+from .const import (
+    ALL_KINDS,
+    CONF_BUTTONS,
+    CONF_DEVICES,
+    CONF_KIND,
+    CONF_PID,
+    CONF_POLL_INTERVAL,
+    CONF_PORT,
+    CONF_REMOVE,
+    DEFAULT_POLL_INTERVAL,
+    DOMAIN,
+    KIND_DIMMER,
+    KIND_SWITCH,
+    MAX_POLL_INTERVAL,
+    MIN_POLL_INTERVAL,
+)
+from .hub import DEVICE_KIND_TO_CONFIG_KIND, DeviceConfig, EdisioHub
+from .pyedisio import (
+    SWITCH_LAYOUTS,
+    channels_for_buttons,
+    normalize_pid,
+    open_serial,
+    smallest_layout_containing,
+)
+
+TITLE = "edisio"
+CONNECT_TIMEOUT = 10
+
+_KIND_LABELS = {
+    "fr": {"dimmer": "variateur", "on_off": "module on/off", "switch": "interrupteur",
+           "unknown": "type inconnu"},
+    "en": {"dimmer": "dimmer", "on_off": "on/off module", "switch": "switch",
+           "unknown": "unknown type"},
+}
+
+
+def _list_serial_ports() -> list[str]:
+    """Ports série présents : /dev/serial/by-id d'abord (noms stables), sinon pyserial."""
+    base = "/dev/serial/by-id"
+    if os.path.isdir(base):
+        ports = sorted(os.path.join(base, name) for name in os.listdir(base))
+        if ports:
+            return ports
+    try:
+        from serial.tools import list_ports
+
+        return sorted(port.device for port in list_ports.comports())
+    except ImportError:
+        return []
+
+
+async def _async_test_port(port: str) -> str | None:
+    """Ouvre puis ferme le port ; renvoie une clé d'erreur ou None."""
+    try:
+        _, writer = await asyncio.wait_for(open_serial(port), CONNECT_TIMEOUT)
+    except ImportError:
+        return "missing_dependency"
+    except (OSError, TimeoutError):
+        return "cannot_connect"
+    writer.close()
+    with contextlib.suppress(Exception):
+        await writer.wait_closed()
+    return None
+
+
+class EdisioConfigFlow(ConfigFlow, domain=DOMAIN):
+    VERSION = 1
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            port = user_input[CONF_PORT].strip()
+            self._async_abort_entries_match({CONF_PORT: port})
+            error = await _async_test_port(port)
+            if error is None:
+                await self.async_set_unique_id(port)
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title=TITLE,
+                    data={CONF_PORT: port},
+                    options={CONF_DEVICES: [], CONF_POLL_INTERVAL: DEFAULT_POLL_INTERVAL},
+                )
+            errors["base"] = error
+
+        ports = await self.hass.async_add_executor_job(_list_serial_ports)
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PORT, default=ports[0] if ports else vol.UNDEFINED): (
+                    selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=ports,
+                            custom_value=True,
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    )
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
+        )
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry) -> "EdisioOptionsFlow":
+        return EdisioOptionsFlow()
+
+
+class EdisioOptionsFlow(OptionsFlow):
+    """Ajout et suppression d'appareils, réglage de l'interrogation périodique."""
+
+    def __init__(self) -> None:
+        self._pid: str | None = None
+        self._name: str = ""
+
+    # --- utilitaires ------------------------------------------------------
+
+    def _hub(self) -> EdisioHub | None:
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        return runtime.hub if runtime is not None else None
+
+    def _devices(self) -> list[dict]:
+        return [dict(d) for d in self.config_entry.options.get(CONF_DEVICES, [])]
+
+    def _labels(self) -> dict[str, str]:
+        return _KIND_LABELS.get(self.hass.config.language[:2], _KIND_LABELS["en"])
+
+    def _save(self, **changes) -> ConfigFlowResult:
+        return self.async_create_entry(title="", data={**self.config_entry.options, **changes})
+
+    # --- menu -------------------------------------------------------------
+
+    def _switches(self) -> list[dict]:
+        return [d for d in self._devices() if d["kind"] == KIND_SWITCH]
+
+    @staticmethod
+    def _buttons_selector() -> selector.SelectSelector:
+        return selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[str(n) for n in sorted(SWITCH_LAYOUTS)],
+                translation_key="buttons",
+                mode=selector.SelectSelectorMode.LIST,
+            )
+        )
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        menu = ["add_device"]
+        if self._switches():
+            menu.append("edit_buttons")
+        menu += ["remove_device", "settings"]
+        return self.async_show_menu(step_id="init", menu_options=menu)
+
+    # --- ajout ------------------------------------------------------------
+
+    async def async_step_add_device(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        hub = self._hub()
+        heard = hub.heard_unconfigured() if hub is not None else []
+        if user_input is not None:
+            try:
+                pid = normalize_pid(user_input[CONF_PID])
+            except ValueError:
+                errors[CONF_PID] = "invalid_pid"
+            else:
+                if any(d["pid"] == pid for d in self._devices()):
+                    errors[CONF_PID] = "already_configured"
+                else:
+                    self._pid = pid
+                    return await self.async_step_add_device_details()
+
+        labels = self._labels()
+        options = []
+        for item in heard:
+            kind = DEVICE_KIND_TO_CONFIG_KIND.get(item.kind, "unknown")
+            extra = f" ({', '.join(str(c) for c in sorted(item.channels))})" if item.channels else ""
+            options.append(
+                selector.SelectOptionDict(value=item.pid, label=f"{item.pid} — {labels[kind]}{extra}")
+            )
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PID): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=options,
+                        custom_value=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="add_device",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
+            description_placeholders={"count": str(len(heard))},
+        )
+
+    async def async_step_add_device_details(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        assert self._pid is not None
+        hub = self._hub()
+        heard = hub.heard.get(self._pid) if hub is not None else None
+        default_kind = DEVICE_KIND_TO_CONFIG_KIND.get(heard.kind) if heard else None
+        default_kind = default_kind or KIND_DIMMER
+
+        if user_input is not None:
+            self._name = user_input[CONF_NAME].strip()
+            if user_input[CONF_KIND] == KIND_SWITCH:
+                return await self.async_step_add_switch_buttons()
+            device = DeviceConfig(self._pid, self._name, user_input[CONF_KIND])
+            return self._save(**{CONF_DEVICES: [*self._devices(), device.as_dict()]})
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_NAME, default=f"edisio {self._pid[-4:]}"): str,
+                vol.Required(CONF_KIND, default=default_kind): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=list(ALL_KINDS),
+                        translation_key="kind",
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="add_device_details",
+            data_schema=schema,
+            description_placeholders={"pid": self._pid},
+        )
+
+    async def async_step_add_switch_buttons(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Nombre de boutons de l'interrupteur : les trames ne permettent pas de le deviner."""
+        assert self._pid is not None
+        if user_input is not None:
+            buttons = int(user_input[CONF_BUTTONS])
+            device = DeviceConfig(
+                self._pid, self._name, KIND_SWITCH, channels_for_buttons(buttons), buttons
+            )
+            return self._save(**{CONF_DEVICES: [*self._devices(), device.as_dict()]})
+        hub = self._hub()
+        heard = hub.heard.get(self._pid) if hub is not None else None
+        suggested = smallest_layout_containing(heard.channels) if heard and heard.channels else 2
+        schema = vol.Schema(
+            {vol.Required(CONF_BUTTONS, default=str(suggested or 5)): self._buttons_selector()}
+        )
+        return self.async_show_form(
+            step_id="add_switch_buttons",
+            data_schema=schema,
+            description_placeholders={"pid": self._pid},
+        )
+
+    # --- nombre de boutons d'un interrupteur existant ---------------------
+
+    async def async_step_edit_buttons(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        switches = self._switches()
+        if not switches:
+            return self.async_abort(reason="no_switches")
+        if user_input is not None:
+            self._pid = user_input[CONF_PID]
+            return await self.async_step_edit_buttons_count()
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PID): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            selector.SelectOptionDict(value=d["pid"], label=f"{d['name']} ({d['pid']})")
+                            for d in switches
+                        ],
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(step_id="edit_buttons", data_schema=schema)
+
+    async def async_step_edit_buttons_count(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        devices = self._devices()
+        current = next((d for d in devices if d["pid"] == self._pid), None)
+        if current is None:
+            return self.async_abort(reason="no_switches")
+        if user_input is not None:
+            buttons = int(user_input[CONF_BUTTONS])
+            current["buttons"] = buttons
+            current["channels"] = list(channels_for_buttons(buttons))
+            return self._save(**{CONF_DEVICES: devices})
+        known = current.get("buttons") or smallest_layout_containing(current.get("channels", [])) or 2
+        schema = vol.Schema({vol.Required(CONF_BUTTONS, default=str(known)): self._buttons_selector()})
+        return self.async_show_form(
+            step_id="edit_buttons_count",
+            data_schema=schema,
+            description_placeholders={"name": current["name"], "pid": current["pid"]},
+        )
+
+    # --- suppression ------------------------------------------------------
+
+    async def async_step_remove_device(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        devices = self._devices()
+        if not devices:
+            return self.async_abort(reason="no_devices")
+        if user_input is not None:
+            removed = set(user_input[CONF_REMOVE])
+            return self._save(**{CONF_DEVICES: [d for d in devices if d["pid"] not in removed]})
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_REMOVE): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            selector.SelectOptionDict(value=d["pid"], label=f"{d['name']} ({d['pid']})")
+                            for d in devices
+                        ],
+                        multiple=True,
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(step_id="remove_device", data_schema=schema)
+
+    # --- réglages ---------------------------------------------------------
+
+    async def async_step_settings(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self._save(**{CONF_POLL_INTERVAL: int(user_input[CONF_POLL_INTERVAL])})
+        current = self.config_entry.options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_POLL_INTERVAL, default=current): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=MIN_POLL_INTERVAL,
+                        max=MAX_POLL_INTERVAL,
+                        step=1,
+                        unit_of_measurement="s",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(step_id="settings", data_schema=schema)

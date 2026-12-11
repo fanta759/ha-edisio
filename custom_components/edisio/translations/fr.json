@@ -1,0 +1,137 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Clé USB edisio",
+        "description": "Choisissez le port série de la clé edisio (de préférence le chemin /dev/serial/by-id/…). Arrêtez d'abord tout autre programme qui l'utilise (par exemple le démon edisio de Jeedom).",
+        "data": {
+          "port": "Port série"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Impossible d'ouvrir ce port série.",
+      "missing_dependency": "La bibliothèque pyserial-asyncio-fast n'est pas installée."
+    },
+    "abort": {
+      "already_configured": "Cette clé est déjà configurée."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "edisio",
+        "menu_options": {
+          "add_device": "Ajouter un appareil",
+          "remove_device": "Supprimer des appareils",
+          "settings": "Réglages",
+          "edit_buttons": "Modifier le nombre de boutons d'un interrupteur"
+        }
+      },
+      "add_device": {
+        "title": "Ajouter un appareil",
+        "description": "{count} appareil(s) entendu(s) et pas encore configuré(s). Pour en voir apparaître, appuyez sur le bouton « R » d'un module ou sur un bouton d'un interrupteur, puis rouvrez cette fenêtre. Vous pouvez aussi saisir l'identifiant (8 caractères hexadécimaux).",
+        "data": {
+          "pid": "Identifiant de l'appareil"
+        }
+      },
+      "add_device_details": {
+        "title": "Appareil {pid}",
+        "data": {
+          "name": "Nom",
+          "kind": "Type d'appareil"
+        }
+      },
+      "remove_device": {
+        "title": "Supprimer des appareils",
+        "data": {
+          "remove": "Appareils à supprimer"
+        }
+      },
+      "settings": {
+        "title": "Réglages",
+        "description": "Les modules n'envoient pas leur état seuls : il est relu à cet intervalle, et une seconde après chaque appui de bouton.",
+        "data": {
+          "poll_interval": "Interrogation périodique (secondes)"
+        }
+      },
+      "add_switch_buttons": {
+        "title": "Interrupteur {pid}",
+        "description": "Les trames ne permettent pas de connaître le nombre de boutons (tous les interrupteurs utilisent la même carte à 8 boutons) : indiquez celui de votre modèle.",
+        "data": {
+          "buttons": "Nombre de boutons"
+        }
+      },
+      "edit_buttons": {
+        "title": "Modifier un interrupteur",
+        "data": {
+          "pid": "Interrupteur"
+        }
+      },
+      "edit_buttons_count": {
+        "title": "{name}",
+        "description": "Changer le nombre de boutons crée les entités des boutons ajoutés et supprime celles des boutons retirés.",
+        "data": {
+          "buttons": "Nombre de boutons"
+        }
+      }
+    },
+    "error": {
+      "invalid_pid": "Identifiant invalide : 8 caractères hexadécimaux attendus.",
+      "already_configured": "Cet appareil est déjà configuré."
+    },
+    "abort": {
+      "no_devices": "Aucun appareil à supprimer.",
+      "no_switches": "Aucun interrupteur configuré."
+    }
+  },
+  "selector": {
+    "kind": {
+      "options": {
+        "dimmer": "Variateur (ex. ED-LI-07)",
+        "on_off": "Module on/off (ex. ED-LI-02)",
+        "switch": "Interrupteur sans fil (boutons)"
+      }
+    },
+    "buttons": {
+      "options": {
+        "1": "1 bouton (canal 5)",
+        "2": "2 boutons (canaux 4 et 6)",
+        "3": "3 boutons (canaux 2, 7 et 8)",
+        "4": "4 boutons (canaux 1, 3, 7 et 8)",
+        "5": "5 boutons (canaux 1, 3, 5, 7 et 8)"
+      }
+    }
+  },
+  "entity": {
+    "event": {
+      "button": {
+        "name": "Bouton (canal {channel})",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "toggle": "Bascule",
+              "on": "Marche",
+              "off": "Arrêt",
+              "hold_start": "Début d'appui long",
+              "hold_end": "Fin d'appui long"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "battery_voltage": {
+        "name": "Tension de la pile (estimation)"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Impossible d'ouvrir le port série {port}."
+    },
+    "command_failed": {
+      "message": "Commande vers {name} sans effet : {error}"
+    }
+  }
+}

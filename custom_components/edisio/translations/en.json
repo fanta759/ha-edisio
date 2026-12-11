@@ -1,0 +1,137 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "edisio USB dongle",
+        "description": "Choose the serial port of the edisio dongle (preferably the /dev/serial/by-id/… path). Stop any other program using it first (for example the Jeedom edisio daemon).",
+        "data": {
+          "port": "Serial port"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Unable to open this serial port.",
+      "missing_dependency": "The pyserial-asyncio-fast library is not installed."
+    },
+    "abort": {
+      "already_configured": "This dongle is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "edisio",
+        "menu_options": {
+          "add_device": "Add a device",
+          "remove_device": "Remove devices",
+          "settings": "Settings",
+          "edit_buttons": "Change the number of buttons of a switch"
+        }
+      },
+      "add_device": {
+        "title": "Add a device",
+        "description": "{count} device(s) heard and not configured yet. To make some appear, press the \"R\" button on a module or a button on a switch, then reopen this window. You can also type the identifier (8 hexadecimal characters).",
+        "data": {
+          "pid": "Device identifier"
+        }
+      },
+      "add_device_details": {
+        "title": "Device {pid}",
+        "data": {
+          "name": "Name",
+          "kind": "Device type"
+        }
+      },
+      "remove_device": {
+        "title": "Remove devices",
+        "data": {
+          "remove": "Devices to remove"
+        }
+      },
+      "settings": {
+        "title": "Settings",
+        "description": "Modules do not report their state on their own: it is read again at this interval, and one second after every button press.",
+        "data": {
+          "poll_interval": "Polling interval (seconds)"
+        }
+      },
+      "add_switch_buttons": {
+        "title": "Switch {pid}",
+        "description": "The frames cannot tell how many buttons a switch has (all switches use the same 8-button board): tell us the number for your model.",
+        "data": {
+          "buttons": "Number of buttons"
+        }
+      },
+      "edit_buttons": {
+        "title": "Edit a switch",
+        "data": {
+          "pid": "Switch"
+        }
+      },
+      "edit_buttons_count": {
+        "title": "{name}",
+        "description": "Changing the number of buttons creates the entities of added buttons and removes those of removed buttons.",
+        "data": {
+          "buttons": "Number of buttons"
+        }
+      }
+    },
+    "error": {
+      "invalid_pid": "Invalid identifier: 8 hexadecimal characters expected.",
+      "already_configured": "This device is already configured."
+    },
+    "abort": {
+      "no_devices": "No device to remove.",
+      "no_switches": "No switch configured."
+    }
+  },
+  "selector": {
+    "kind": {
+      "options": {
+        "dimmer": "Dimmer (e.g. ED-LI-07)",
+        "on_off": "On/off module (e.g. ED-LI-02)",
+        "switch": "Wireless switch (buttons)"
+      }
+    },
+    "buttons": {
+      "options": {
+        "1": "1 button (channel 5)",
+        "2": "2 buttons (channels 4 and 6)",
+        "3": "3 buttons (channels 2, 7 and 8)",
+        "4": "4 buttons (channels 1, 3, 7 and 8)",
+        "5": "5 buttons (channels 1, 3, 5, 7 and 8)"
+      }
+    }
+  },
+  "entity": {
+    "event": {
+      "button": {
+        "name": "Button (channel {channel})",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "toggle": "Toggle",
+              "on": "On",
+              "off": "Off",
+              "hold_start": "Long press start",
+              "hold_end": "Long press end"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "battery_voltage": {
+        "name": "Battery voltage (estimate)"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Unable to open serial port {port}."
+    },
+    "command_failed": {
+      "message": "Command to {name} had no effect: {error}"
+    }
+  }
+}

@@ -1,0 +1,429 @@
+"""Logique de l'intégration, indépendante de Home Assistant (donc testable seule).
+
+Le hub possède le client pyedisio et tient à jour l'état des lumières :
+
+* interrogation périodique, puis une seconde environ après chaque appui de bouton
+  (les modules n'émettent rien seuls quand un interrupteur appairé les commande) ;
+* état optimiste après une commande, vérifié par une interrogation ;
+* un variateur déjà allumé ne reçoit jamais ON (il passerait à 100 %) ;
+* registre des appareils « entendus » (appui sur R, bouton) pour l'ajout guidé ;
+* événements de boutons (appui court, début et fin d'appui long) et tension de pile.
+"""
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+
+from .const import KIND_DIMMER, KIND_ON_OFF, KIND_SWITCH, LIGHT_KINDS
+from .const import EVENT_HOLD_END, EVENT_HOLD_START, EVENT_OFF, EVENT_ON, EVENT_TOGGLE
+from .pyedisio import (
+    ButtonAction,
+    ButtonEvent,
+    ButtonHold,
+    ConnectionClosedError,
+    DeviceKind,
+    DimmerStatus,
+    EdisioClient,
+    EdisioError,
+    HoldPhase,
+    OnOffStatus,
+    RawStatus,
+    kind_for_mid,
+    levels,
+    normalize_pid,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+_CONFIG_KIND_TO_DEVICE_KIND = {
+    KIND_DIMMER: DeviceKind.DIMMER,
+    KIND_ON_OFF: DeviceKind.ON_OFF,
+}
+DEVICE_KIND_TO_CONFIG_KIND = {
+    DeviceKind.BUTTON: KIND_SWITCH,
+    DeviceKind.DIMMER: KIND_DIMMER,
+    DeviceKind.ON_OFF: KIND_ON_OFF,
+}
+_PRESS_EVENT_TYPES = {
+    ButtonAction.TOGGLE: EVENT_TOGGLE,
+    ButtonAction.ON: EVENT_ON,
+    ButtonAction.OFF: EVENT_OFF,
+}
+
+
+@dataclass(frozen=True)
+class DeviceConfig:
+    pid: str
+    name: str
+    kind: str
+    channels: tuple[int, ...] = ()  # canaux des boutons (interrupteurs seulement)
+    buttons: int = 0  # nombre de boutons utilisables, 1 à 5 (interrupteurs seulement)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "DeviceConfig":
+        return cls(
+            pid=normalize_pid(data["pid"]),
+            name=data["name"],
+            kind=data["kind"],
+            channels=tuple(sorted(int(c) for c in data.get("channels", []))),
+            buttons=int(data.get("buttons", 0)),
+        )
+
+    def as_dict(self) -> dict:
+        return {
+            "pid": self.pid,
+            "name": self.name,
+            "kind": self.kind,
+            "channels": list(self.channels),
+            "buttons": self.buttons,
+        }
+
+
+@dataclass
+class LightState:
+    available: bool = False
+    is_on: bool | None = None
+    brightness: int | None = None  # 1 à 255 ; niveau mémorisé, même éteint (variateur)
+    updated: float = 0.0  # dernier état confirmé par le module (horloge du hub)
+    failures: int = 0
+
+
+@dataclass
+class HeardDevice:
+    pid: str
+    kind: DeviceKind
+    last_seen: float
+    channels: set[int] = field(default_factory=set)
+
+
+ButtonListener = Callable[[str, int, str, dict], None]
+
+
+class EdisioHub:
+    def __init__(
+        self,
+        client: EdisioClient,
+        devices: list[DeviceConfig],
+        *,
+        poll_interval: float = 60.0,
+        refresh_delay: float = 1.2,
+        button_refresh_delay: float = 1.0,
+        hold_refresh_delay: float = 0.8,
+        unavailable_after: int = 3,
+        stale_after: float = 2.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.client = client
+        self.devices: dict[str, DeviceConfig] = {d.pid: d for d in devices}
+        self.states: dict[str, LightState] = {
+            d.pid: LightState() for d in devices if d.kind in LIGHT_KINDS
+        }
+        self.heard: dict[str, HeardDevice] = {}
+        self.battery_raw: dict[str, int] = {}
+        self.on_connection_lost: Callable[[], None] | None = None
+
+        self._poll_interval = poll_interval
+        self._refresh_delay = refresh_delay
+        self._button_refresh_delay = button_refresh_delay
+        self._hold_refresh_delay = hold_refresh_delay
+        self._unavailable_after = unavailable_after
+        self._stale_after = stale_after
+        self._clock = clock
+
+        self._light_listeners: dict[str, list[Callable[[], None]]] = {}
+        self._button_listeners: list[ButtonListener] = []
+        self._channel_listeners: list[Callable[[str, int], None]] = []
+        self._battery_listeners: dict[str, list[Callable[[int], None]]] = {}
+        self._refresh_lock = asyncio.Lock()
+        self._timers: dict[object, asyncio.TimerHandle] = {}
+        self._tasks: set[asyncio.Task] = set()
+        self._poll_task: asyncio.Task | None = None
+        self._unsubscribe: Callable[[], None] | None = None
+        self._lost = False
+
+    # --- cycle de vie -----------------------------------------------------
+
+    async def async_start(self) -> None:
+        self._unsubscribe = self.client.add_listener(self._on_event)
+        self._poll_task = asyncio.get_running_loop().create_task(self._poll_loop())
+
+    async def async_stop(self) -> None:
+        if self._unsubscribe is not None:
+            self._unsubscribe()
+            self._unsubscribe = None
+        for handle in self._timers.values():
+            handle.cancel()
+        self._timers.clear()
+        tasks = list(self._tasks)
+        if self._poll_task is not None:
+            tasks.append(self._poll_task)
+            self._poll_task = None
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+        self._tasks.clear()
+
+    @property
+    def connected(self) -> bool:
+        return not self.client.is_closed
+
+    # --- abonnements ------------------------------------------------------
+
+    def add_light_listener(self, pid: str, callback: Callable[[], None]) -> Callable[[], None]:
+        self._light_listeners.setdefault(pid, []).append(callback)
+        return lambda: self._light_listeners.get(pid, []).remove(callback)
+
+    def add_button_listener(self, callback: ButtonListener) -> Callable[[], None]:
+        self._button_listeners.append(callback)
+        return lambda: self._button_listeners.remove(callback)
+
+    def add_channel_listener(self, callback: Callable[[str, int], None]) -> Callable[[], None]:
+        self._channel_listeners.append(callback)
+        return lambda: self._channel_listeners.remove(callback)
+
+    def add_battery_listener(self, pid: str, callback: Callable[[int], None]) -> Callable[[], None]:
+        self._battery_listeners.setdefault(pid, []).append(callback)
+        return lambda: self._battery_listeners.get(pid, []).remove(callback)
+
+    def heard_unconfigured(self) -> list[HeardDevice]:
+        """Appareils entendus et pas encore configurés, le plus récent d'abord."""
+        return sorted(
+            (h for pid, h in self.heard.items() if pid not in self.devices),
+            key=lambda h: h.last_seen,
+            reverse=True,
+        )
+
+    # --- commandes --------------------------------------------------------
+
+    async def async_turn_on(self, pid: str, brightness: int | None = None) -> None:
+        device = self.devices[pid]
+        state = self.states[pid]
+        try:
+            if device.kind == KIND_DIMMER and brightness is not None:
+                if brightness <= 0:
+                    await self.async_turn_off(pid)
+                    return
+                await self.client.set_brightness(pid, brightness)
+                step = levels.step_from_brightness(brightness)
+                self._set_optimistic(pid, True, levels.brightness_from_step(step))
+            else:
+                if device.kind == KIND_DIMMER:
+                    # Un ON sur un variateur déjà allumé le passe à 100 % : vérifier d'abord.
+                    await self._ensure_fresh(pid)
+                    if state.is_on:
+                        return
+                await self.client.turn_on(pid)
+                self._set_optimistic(pid, True)
+        except ConnectionClosedError:
+            self._connection_lost()
+            raise
+        self._schedule_refresh(pid, self._refresh_delay)
+
+    async def async_turn_off(self, pid: str) -> None:
+        try:
+            await self.client.turn_off(pid)
+        except ConnectionClosedError:
+            self._connection_lost()
+            raise
+        self._set_optimistic(pid, False)
+        self._schedule_refresh(pid, self._refresh_delay)
+
+    # --- interrogation ----------------------------------------------------
+
+    async def async_refresh(self, pid: str) -> bool:
+        """Interroge un module ; renvoie True si son état a été lu."""
+        device = self.devices[pid]
+        state = self.states[pid]
+        try:
+            status = await self.client.query_status(
+                pid, kind=_CONFIG_KIND_TO_DEVICE_KIND.get(device.kind)
+            )
+        except ConnectionClosedError:
+            self._connection_lost()
+            return False
+        except EdisioError as err:
+            state.failures += 1
+            _LOGGER.debug("pas d'état pour %s (%s) : %s", device.name, pid, err)
+            if state.failures >= self._unavailable_after and state.available:
+                state.available = False
+                self._notify_light(pid)
+            return False
+        self._apply_status(status)
+        return True
+
+    async def async_refresh_all(self) -> None:
+        async with self._refresh_lock:
+            for pid in list(self.states):
+                await self.async_refresh(pid)
+
+    async def _ensure_fresh(self, pid: str) -> None:
+        if self._clock() - self.states[pid].updated > self._stale_after:
+            await self.async_refresh(pid)
+
+    # --- état des lumières ------------------------------------------------
+
+    def _apply_status(self, status) -> None:
+        device = self.devices.get(status.pid)
+        state = self.states.get(status.pid)
+        if device is None or state is None:
+            return
+        if isinstance(status, DimmerStatus):
+            state.is_on = status.is_on
+            if device.kind == KIND_DIMMER:
+                state.brightness = status.brightness
+        elif isinstance(status, OnOffStatus):
+            state.is_on = status.is_on
+        else:
+            return
+        state.available = True
+        state.failures = 0
+        state.updated = self._clock()
+        self._notify_light(status.pid)
+
+    def _set_optimistic(self, pid: str, is_on: bool, brightness: int | None = None) -> None:
+        state = self.states[pid]
+        state.is_on = is_on
+        if brightness is not None:
+            state.brightness = brightness
+        self._notify_light(pid)
+
+    def _notify_light(self, pid: str) -> None:
+        for callback in list(self._light_listeners.get(pid, [])):
+            self._safe_call(callback)
+
+    # --- réception --------------------------------------------------------
+
+    def _on_event(self, event) -> None:
+        try:
+            if isinstance(event, ButtonEvent):
+                self._on_button(event)
+            elif isinstance(event, ButtonHold):
+                self._on_hold(event)
+            elif isinstance(event, (OnOffStatus, DimmerStatus)):
+                kind = DeviceKind.DIMMER if isinstance(event, DimmerStatus) else DeviceKind.ON_OFF
+                self._note_heard(event.pid, kind)
+                self._apply_status(event)
+            elif isinstance(event, RawStatus):
+                self._note_heard(event.pid, kind_for_mid(event.mid))
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("erreur dans le traitement d'un événement edisio")
+
+    def _note_heard(self, pid: str, kind: DeviceKind, channel: int | None = None) -> None:
+        entry = self.heard.get(pid)
+        if entry is None:
+            entry = self.heard[pid] = HeardDevice(pid, kind, self._clock())
+        else:
+            entry.last_seen = self._clock()
+            if kind is not DeviceKind.UNKNOWN:
+                entry.kind = kind
+        if channel is not None:
+            entry.channels.add(channel)
+
+    def _switch(self, pid: str) -> DeviceConfig | None:
+        device = self.devices.get(pid)
+        return device if device is not None and device.kind == KIND_SWITCH else None
+
+    def _on_button(self, event: ButtonEvent) -> None:
+        self._note_heard(event.pid, DeviceKind.BUTTON, event.channel)
+        device = self._switch(event.pid)
+        if device is None:
+            return
+        self._ensure_channel(device, event.channel)
+        if event.battery_is_reliable:
+            self.battery_raw[event.pid] = event.battery_raw
+            for callback in list(self._battery_listeners.get(event.pid, [])):
+                self._safe_call(callback, event.battery_raw)
+        event_type = _PRESS_EVENT_TYPES.get(event.action)
+        if event_type is not None:
+            self._emit_button(event.pid, event.channel, event_type, event.action.value)
+            self._schedule_refresh_all(self._button_refresh_delay)
+
+    def _on_hold(self, hold: ButtonHold) -> None:
+        self._note_heard(hold.pid, DeviceKind.BUTTON, hold.channel)
+        device = self._switch(hold.pid)
+        if device is None:
+            return
+        self._ensure_channel(device, hold.channel)
+        started = hold.phase is HoldPhase.START
+        self._emit_button(
+            hold.pid, hold.channel, EVENT_HOLD_START if started else EVENT_HOLD_END, hold.action.value
+        )
+        if not started:
+            self._schedule_refresh_all(self._hold_refresh_delay)
+
+    def _ensure_channel(self, device: DeviceConfig, channel: int) -> None:
+        if channel in device.channels:
+            return
+        updated = dataclasses.replace(device, channels=tuple(sorted({*device.channels, channel})))
+        self.devices[device.pid] = updated
+        for callback in list(self._channel_listeners):
+            self._safe_call(callback, device.pid, channel)
+
+    def _emit_button(self, pid: str, channel: int, event_type: str, action: str) -> None:
+        for callback in list(self._button_listeners):
+            self._safe_call(callback, pid, channel, event_type, {"action": action})
+
+    @staticmethod
+    def _safe_call(callback, *args) -> None:
+        try:
+            callback(*args)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("écouteur en erreur")
+
+    # --- tâches de fond ---------------------------------------------------
+
+    def _spawn(self, coro: Awaitable) -> None:
+        task = asyncio.get_running_loop().create_task(coro)  # type: ignore[arg-type]
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def _schedule(self, key: object, delay: float, factory: Callable[[], Awaitable]) -> None:
+        handle = self._timers.pop(key, None)
+        if handle is not None:
+            handle.cancel()
+
+        def fire() -> None:
+            self._timers.pop(key, None)
+            self._spawn(factory())
+
+        self._timers[key] = asyncio.get_running_loop().call_later(delay, fire)
+
+    def _schedule_refresh(self, pid: str, delay: float) -> None:
+        self._schedule(("refresh", pid), delay, lambda: self.async_refresh(pid))
+
+    def _schedule_refresh_all(self, delay: float) -> None:
+        if self.states:
+            self._schedule("refresh_all", delay, self.async_refresh_all)
+
+    async def _poll_loop(self) -> None:
+        try:
+            await self.async_refresh_all()
+            while True:
+                await asyncio.sleep(self._poll_interval)
+                if self.client.is_closed:
+                    self._connection_lost()
+                    return
+                await self.async_refresh_all()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("erreur dans l'interrogation périodique edisio")
+
+    def _connection_lost(self) -> None:
+        if self._lost:
+            return
+        self._lost = True
+        _LOGGER.warning("liaison série edisio perdue")
+        for pid, state in self.states.items():
+            state.available = False
+            self._notify_light(pid)
+        if self.on_connection_lost is not None:
+            self._safe_call(self.on_connection_lost)

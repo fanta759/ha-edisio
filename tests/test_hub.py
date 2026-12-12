@@ -51,6 +51,7 @@ class FakeDongle:
         self.modules = {m.pid: m for m in modules}
         self.written = []
         self.silent = set()
+        self.drop_commands = 0  # commandes acquittées mais pas appliquées par le module
 
     def write(self, data):
         self.written.append(Frame.from_bytes(bytes(data)))
@@ -58,14 +59,17 @@ class FakeDongle:
         reply = ACK
         module = self.modules.get(frame.pid)
         if module is not None:
+            lost = frame.cmd in (0x01, 0x02, 0x04) and self.drop_commands > 0
+            if lost:
+                self.drop_commands -= 1
             if frame.cmd == 0x20 and frame.pid not in self.silent:
                 reply += Frame(frame.pid, 1, module.mid, 0x21, 5, 0, 0x21,
                                module.status_data()).to_bytes()
-            elif frame.cmd == 0x01:
+            elif frame.cmd == 0x01 and not lost:
                 module.on_command()
-            elif frame.cmd == 0x02:
+            elif frame.cmd == 0x02 and not lost:
                 module.on = False
-            elif frame.cmd == 0x04:
+            elif frame.cmd == 0x04 and not lost:
                 module.dim_command(frame.data[0])
         asyncio.get_running_loop().call_later(0.003, self._feed, reply)
 
@@ -337,6 +341,60 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(lost, [1])
         self.assertFalse(any(s.available for s in hub.states.values()))
         self.assertFalse(hub.connected)
+
+    # --- vérification et renvoi des commandes -------------------------------
+
+    async def test_lost_command_is_resent_until_applied(self):
+        hub = await self.make(command_retries=2)
+        await self.settle()
+        self.dongle.drop_commands = 1
+        await hub.async_turn_on(ON_OFF)
+        await wait_until(lambda: self.modules[ON_OFF].on)
+        await wait_until(lambda: ON_OFF not in hub._expected)
+        self.assertEqual(len(self.dongle.commands(0x01, ON_OFF)), 2)
+
+    async def test_gives_up_after_the_configured_retries(self):
+        hub = await self.make(command_retries=2)
+        await self.settle()
+        self.dongle.drop_commands = 99
+        await hub.async_turn_on(ON_OFF)
+        await wait_until(lambda: ON_OFF not in hub._expected, timeout=4)
+        self.assertEqual(len(self.dongle.commands(0x01, ON_OFF)), 3)  # 1 envoi + 2 renvois
+        self.assertFalse(hub.states[ON_OFF].is_on)  # l'état affiché reflète le module
+
+    async def test_dimmer_brightness_is_verified_by_step(self):
+        hub = await self.make([SimModule(DIMMER, KIND_DIMMER, on=False, step=10),
+                               SimModule(ON_OFF, KIND_ON_OFF)])
+        await self.settle()
+        self.dongle.drop_commands = 1
+        await hub.async_turn_on(DIMMER, 128)
+        await wait_until(lambda: self.modules[DIMMER].on and self.modules[DIMMER].step == 32)
+        self.assertEqual(len(self.dongle.commands(0x04, DIMMER)), 2)
+
+    async def test_off_is_verified_and_resent(self):
+        hub = await self.make([SimModule(DIMMER, KIND_DIMMER, on=True, step=32),
+                               SimModule(ON_OFF, KIND_ON_OFF)])
+        await self.settle()
+        self.dongle.drop_commands = 1
+        await hub.async_turn_off(DIMMER)
+        await wait_until(lambda: not self.modules[DIMMER].on)
+        self.assertEqual(len(self.dongle.commands(0x02, DIMMER)), 2)
+
+    async def test_applied_command_is_not_resent(self):
+        hub = await self.make()
+        await self.settle()
+        await hub.async_turn_on(ON_OFF)
+        await wait_until(lambda: ON_OFF not in hub._expected)
+        self.assertEqual(len(self.dongle.commands(0x01, ON_OFF)), 1)
+
+    async def test_newer_command_replaces_the_pending_check(self):
+        hub = await self.make()
+        await self.settle()
+        await hub.async_turn_on(ON_OFF)
+        await hub.async_turn_off(ON_OFF)
+        await wait_until(lambda: ON_OFF not in hub._expected)
+        self.assertEqual(len(self.dongle.commands(0x01, ON_OFF)), 1)
+        self.assertFalse(self.modules[ON_OFF].on)
 
     async def test_stop_cancels_pending_work(self):
         hub = await self.make()

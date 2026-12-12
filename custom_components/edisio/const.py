@@ -11,6 +11,7 @@ CONF_REMOVE = "remove"
 CONF_BUTTONS = "buttons"
 
 DEFAULT_POLL_INTERVAL = 60  # secondes
+TX_GUARD = 0.6  # silence (s) imposé après une réception avant d'émettre une trame
 MIN_POLL_INTERVAL = 15
 MAX_POLL_INTERVAL = 3600
 

@@ -111,6 +111,14 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, DimmerStatus("AB000001", True, 50, 32))
         self.assertEqual(len([e for e in events if isinstance(e, DimmerStatus)]), 1)
 
+    async def test_identical_replies_close_together_each_answer_their_query(self):
+        # deux états identiques à 10 ms d'écart : le dédoublonnage ne doit pas priver la 2e requête de réponse
+        client, link, _ = await self.make(lambda d, n: ACK_BYTES + raw(ONOFF_OFF), dedupe_window=0.15)
+        first = await client.query_status("AB000002")
+        second = await client.query_status("AB000002")
+        self.assertEqual(first, second)
+        self.assertEqual(len(link.written), 2)
+
     async def test_query_on_off_module(self):
         client, _, _ = await self.make(lambda d, n: ACK_BYTES + raw(ONOFF_OFF))
         self.assertEqual(await client.query_status("AB000002"), OnOffStatus("AB000002", False))
@@ -204,6 +212,22 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.02)
         self.assertEqual(len(events), 1)
         remove()
+
+    async def test_tx_guard_delays_sending_after_a_reception(self):
+        client, link, _ = await self.make(lambda d, n: ACK_BYTES, tx_guard=0.15)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        link.reader.feed_data(raw(BUTTON_FIRST))
+        await asyncio.sleep(0.02)
+        await client.turn_on("AB000002")
+        self.assertGreaterEqual(loop.time() - started, 0.14)
+
+    async def test_tx_guard_does_not_delay_without_a_recent_reception(self):
+        client, link, _ = await self.make(lambda d, n: ACK_BYTES, tx_guard=0.3)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await client.turn_on("AB000002")
+        self.assertLess(loop.time() - started, 0.2)
 
     async def test_is_closed_reflects_connection_state(self):
         client, link, _ = await self.make()

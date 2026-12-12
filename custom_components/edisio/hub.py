@@ -88,6 +88,7 @@ class LightState:
     available: bool = False
     is_on: bool | None = None
     brightness: int | None = None  # 1 à 255 ; niveau mémorisé, même éteint (variateur)
+    step: int | None = None  # pas interne 0 à 64 (variateur)
     updated: float = 0.0  # dernier état confirmé par le module (horloge du hub)
     failures: int = 0
 
@@ -98,6 +99,15 @@ class HeardDevice:
     kind: DeviceKind
     last_seen: float
     channels: set[int] = field(default_factory=set)
+
+
+@dataclass
+class _Expectation:
+    """Ce qu'on attend d'une commande : état et, pour une luminosité, le pas interne."""
+
+    is_on: bool
+    step: int | None = None
+    retries_left: int = 2
 
 
 ButtonListener = Callable[[str, int, str, dict], None]
@@ -115,6 +125,7 @@ class EdisioHub:
         hold_refresh_delay: float = 0.8,
         unavailable_after: int = 3,
         stale_after: float = 2.0,
+        command_retries: int = 2,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.client = client
@@ -132,6 +143,8 @@ class EdisioHub:
         self._hold_refresh_delay = hold_refresh_delay
         self._unavailable_after = unavailable_after
         self._stale_after = stale_after
+        self._command_retries = command_retries
+        self._expected: dict[str, _Expectation] = {}
         self._clock = clock
 
         self._light_listeners: dict[str, list[Callable[[], None]]] = {}
@@ -158,6 +171,7 @@ class EdisioHub:
         for handle in self._timers.values():
             handle.cancel()
         self._timers.clear()
+        self._expected.clear()
         tasks = list(self._tasks)
         if self._poll_task is not None:
             tasks.append(self._poll_task)
@@ -211,30 +225,97 @@ class EdisioHub:
                 if brightness <= 0:
                     await self.async_turn_off(pid)
                     return
-                await self.client.set_brightness(pid, brightness)
                 step = levels.step_from_brightness(brightness)
+                attempts = await self.client.set_brightness(pid, brightness)
                 self._set_optimistic(pid, True, levels.brightness_from_step(step))
+                expectation = _Expectation(True, step, self._command_retries)
+                action = f"luminosité {brightness} (pas {step})"
             else:
                 if device.kind == KIND_DIMMER:
                     # Un ON sur un variateur déjà allumé le passe à 100 % : vérifier d'abord.
                     await self._ensure_fresh(pid)
                     if state.is_on:
+                        _LOGGER.debug("%s : déjà allumé, ON ignoré", device.name)
                         return
-                await self.client.turn_on(pid)
+                attempts = await self.client.turn_on(pid)
                 self._set_optimistic(pid, True)
+                expectation = _Expectation(True, None, self._command_retries)
+                action = "ON"
         except ConnectionClosedError:
             self._connection_lost()
             raise
-        self._schedule_refresh(pid, self._refresh_delay)
+        _LOGGER.debug("%s : %s envoyé (ACK à l'essai %d)", device.name, action, attempts)
+        self._expect(pid, expectation)
 
     async def async_turn_off(self, pid: str) -> None:
         try:
-            await self.client.turn_off(pid)
+            attempts = await self.client.turn_off(pid)
         except ConnectionClosedError:
             self._connection_lost()
             raise
         self._set_optimistic(pid, False)
-        self._schedule_refresh(pid, self._refresh_delay)
+        _LOGGER.debug("%s : OFF envoyé (ACK à l'essai %d)", self.devices[pid].name, attempts)
+        self._expect(pid, _Expectation(False, None, self._command_retries))
+
+    # --- vérification des commandes ---------------------------------------
+
+    def _expect(self, pid: str, expectation: _Expectation) -> None:
+        """Relit l'état après un délai : si le module n'a pas appliqué la commande, on la renvoie."""
+        self._expected[pid] = expectation
+        self._schedule(("verify", pid), self._refresh_delay, lambda: self._verify(pid))
+
+    async def _verify(self, pid: str) -> None:
+        expectation = self._expected.get(pid)
+        name = self.devices[pid].name
+        if not await self.async_refresh(pid):
+            if expectation is not None and expectation.retries_left > 0:
+                expectation.retries_left -= 1
+                self._schedule(("verify", pid), 1.0, lambda: self._verify(pid))
+            else:
+                self._expected.pop(pid, None)
+            return
+        if expectation is None or self._expected.get(pid) is not expectation:
+            return  # une commande plus récente a pris le relais
+        state = self.states[pid]
+        if expectation.is_on:
+            applied = bool(state.is_on) and (
+                expectation.step is None or state.step == expectation.step
+            )
+        else:
+            applied = state.is_on is False
+        if applied:
+            _LOGGER.debug("%s : commande appliquée", name)
+            self._expected.pop(pid, None)
+            return
+        if expectation.retries_left <= 0:
+            _LOGGER.warning(
+                "%s : commande non appliquée par le module après plusieurs essais "
+                "(état lu : allumé=%s, pas=%s)", name, state.is_on, state.step,
+            )
+            self._expected.pop(pid, None)
+            return
+        expectation.retries_left -= 1
+        _LOGGER.warning(
+            "%s : état lu (allumé=%s, pas=%s) différent de la commande, renvoi (%d restant)",
+            name, state.is_on, state.step, expectation.retries_left,
+        )
+        try:
+            await self._resend(pid, expectation)
+        except ConnectionClosedError:
+            self._expected.pop(pid, None)
+            self._connection_lost()
+            return
+        except EdisioError as err:
+            _LOGGER.debug("%s : renvoi impossible : %s", name, err)
+        self._schedule(("verify", pid), self._refresh_delay, lambda: self._verify(pid))
+
+    async def _resend(self, pid: str, expectation: _Expectation) -> None:
+        if not expectation.is_on:
+            await self.client.turn_off(pid)
+        elif expectation.step is not None:
+            await self.client.set_level(pid, levels.command_percent_for_step(expectation.step))
+        else:
+            await self.client.turn_on(pid)
 
     # --- interrogation ----------------------------------------------------
 
@@ -256,6 +337,7 @@ class EdisioHub:
                 state.available = False
                 self._notify_light(pid)
             return False
+        _LOGGER.debug("%s : état lu %s", device.name, status)
         self._apply_status(status)
         return True
 
@@ -279,6 +361,7 @@ class EdisioHub:
             state.is_on = status.is_on
             if device.kind == KIND_DIMMER:
                 state.brightness = status.brightness
+                state.step = status.step
         elif isinstance(status, OnOffStatus):
             state.is_on = status.is_on
         else:
@@ -395,9 +478,6 @@ class EdisioHub:
             self._spawn(factory())
 
         self._timers[key] = asyncio.get_running_loop().call_later(delay, fire)
-
-    def _schedule_refresh(self, pid: str, delay: float) -> None:
-        self._schedule(("refresh", pid), delay, lambda: self.async_refresh(pid))
 
     def _schedule_refresh_all(self, delay: float) -> None:
         if self.states:

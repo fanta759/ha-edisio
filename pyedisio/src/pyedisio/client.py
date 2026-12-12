@@ -7,10 +7,11 @@
 * notification des appuis de boutons et des statuts à des écouteurs ;
 * appuis longs : début et fin synthétisés (ButtonHold), la fin étant déduite d'un silence.
 
-Le premier envoi qui suit une réception n'est en pratique jamais acquitté, et il
-n'est pas émis (vérifié sur 20 envois de TOGGLE sans effet) : le renvoi est donc la
-règle et il est sûr. Le TOGGLE adressé à un module se comporte comme ON : la
-bibliothèque n'en propose pas.
+Observations sur le matériel : le premier envoi qui suit une réception n'est en pratique
+jamais acquitté par le dongle, d'où le renvoi automatique. On ignore si les modules ratent
+parfois une commande émise juste après leur propre réponse : `tx_guard` impose un silence
+minimal avant d'émettre, et l'intégration Home Assistant vérifie l'état après chaque commande
+(avec renvoi). La bibliothèque ne propose pas de TOGGLE : son effet sur un module n'est pas établi.
 """
 from __future__ import annotations
 
@@ -80,6 +81,7 @@ class EdisioClient:
         query_retries: int = 2,
         dedupe_window: float = 0.15,
         hold_timeout: float = 0.6,
+        tx_guard: float = 0.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """
@@ -90,7 +92,10 @@ class EdisioClient:
         dedupe_window : deux trames identiques plus proches que cela sont un doublon
                         (copies radio : 80 ms au plus ; répétition d'un appui long : 208 ms) ;
         hold_timeout  : silence qui marque la fin d'un appui long (période 208 ms, un peu
-                        plus si une trame est perdue).
+                        plus si une trame est perdue) ;
+        tx_guard      : silence minimal (s) après la dernière trame reçue avant d'émettre
+                        (0 : désactivé). Précaution contre les commandes ratées juste après
+                        une réponse de module ; 0,6 s est conseillé.
         """
         self._reader = reader
         self._writer = writer
@@ -99,6 +104,9 @@ class EdisioClient:
         self._report_timeout = report_timeout
         self._query_retries = query_retries
         self._dedupe_window = dedupe_window
+        self._tx_guard = tx_guard
+        self._last_frame_rx = float("-inf")  # horloge monotonic de la dernière trame reçue
+        self._last_tx = float("-inf")  # horloge monotonic de la dernière trame émise
         self._clock = clock
         self._parser = FrameParser()
         self._ack = asyncio.Event()
@@ -167,8 +175,10 @@ class EdisioClient:
             raise ConnectionClosedError("liaison série fermée")
         attempts = (self._retries if retries is None else retries) + 1
         async with self._tx_lock:
+            await self._wait_quiet()
             for attempt in range(1, attempts + 1):
                 self._ack.clear()
+                started = self._last_tx = time.monotonic()
                 self._writer.write(frame.to_bytes())
                 await self._writer.drain()
                 try:
@@ -176,8 +186,21 @@ class EdisioClient:
                 except asyncio.TimeoutError:
                     _LOGGER.debug("pas d'ACK (essai %d/%d) : %s", attempt, attempts, frame)
                     continue
+                _LOGGER.debug(
+                    "ACK en %.0f ms (essai %d/%d) : %s",
+                    (time.monotonic() - started) * 1000, attempt, attempts, frame,
+                )
                 return attempt
         raise NoAckError(f"pas d'ACK après {attempts} essai(s) : {frame}")
+
+    async def _wait_quiet(self) -> None:
+        """Respecte le silence `tx_guard` après la dernière trame reçue."""
+        while self._tx_guard > 0:
+            remaining = self._tx_guard - (time.monotonic() - self._last_frame_rx)
+            if remaining <= 0:
+                return
+            _LOGGER.debug("attente de %.0f ms après une réception avant d'émettre", remaining * 1000)
+            await asyncio.sleep(remaining)
 
     async def turn_on(self, pid: str, *, channel: int = 1) -> int:
         """Envoie ON.
@@ -222,8 +245,10 @@ class EdisioClient:
             waiter: asyncio.Future[Frame] = loop.create_future()
             self._waiters.setdefault(pid, []).append(waiter)
             try:
+                started = time.monotonic()
                 await self.send_frame(frame)
                 reply = await asyncio.wait_for(waiter, self._report_timeout)
+                _LOGGER.debug("réponse de %s en %.0f ms", pid, (time.monotonic() - started) * 1000)
                 return decode_status(reply, kind)
             except (asyncio.TimeoutError, NoAckError) as err:
                 last_error = err
@@ -264,9 +289,16 @@ class EdisioClient:
         elif isinstance(item, Junk):
             _LOGGER.debug("octets hors trame : %s", item.data.hex().upper())
         else:
+            self._last_frame_rx = time.monotonic()
             self._handle_frame(item)
 
     def _handle_frame(self, frame: Frame) -> None:
+        if frame.cmd == Command.REPORT_STATUS and time.monotonic() >= self._last_tx:
+            # Une réponse reçue après notre dernière émission résout l'attente, même si une réponse
+            # identique est arrivée peu avant : le dédoublonnage ne concerne que les écouteurs.
+            for waiter in self._waiters.get(frame.pid, []):
+                if not waiter.done():
+                    waiter.set_result(frame)
         now = self._clock()
         self._seen = {k: t for k, t in self._seen.items() if now - t < 5.0}
         last = self._seen.get(frame.key)
@@ -275,9 +307,6 @@ class EdisioClient:
         self._seen[frame.key] = now
 
         if frame.cmd == Command.REPORT_STATUS:
-            for waiter in self._waiters.get(frame.pid, []):
-                if not waiter.done():
-                    waiter.set_result(frame)
             self._notify(decode_status(frame))
             return
         event = decode_button_event(frame)

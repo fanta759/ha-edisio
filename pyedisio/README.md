@@ -48,7 +48,7 @@ répond pas à l'interrogation), `ConnectionClosedError`.
 |---|---|
 | Trame | `6C7663 PID(4) CID MID BL RMAX RC CMD DATA 640D0A`, accusé du dongle `71680201` |
 | Copies radio | chaque trame arrive en 2 à 4 exemplaires en moins de 100 ms → doublons éliminés (fenêtre 150 ms, RC ignoré) |
-| Commandes | ON `01`, OFF `02`, DIM `04` + niveau (0-100), adressées à l'ID du module (TOGGLE `03` s'y comporte comme ON) |
+| Commandes | ON `01`, OFF `02`, DIM `04` + niveau (0-100), adressées à l'ID du module (TOGGLE `03` : effet non établi, voir plus bas) |
 | Interrogation | QUERY_STATUS `20` → REPORT_STATUS `21` environ 0,4 s plus tard |
 | ED-LI-07 (MID 02) | statut = état (`00` éteint, `02` allumé) + niveau mémorisé 0-100, restauré à l'allumage |
 | ED-LI-02 (MID 06) | statut = 1 octet (`00` éteint, `01` allumé) |
@@ -59,8 +59,8 @@ répond pas à l'interrogation), `ConnectionClosedError`.
 | Variateur et ON | depuis l'état éteint, ON rétablit le dernier niveau ; déjà allumé, ON passe la luminosité à **100 %** |
 | Niveaux | 64 pas internes : `pas = demandé×64//100`, `rapporté = pas×100//64` (202 mesures, aucun écart) |
 | Minuterie | le module s'éteint seul et n'émet rien : interroger après le délai |
-| ACK | arrive ~85 ms après l'envoi ; le 1er envoi qui suit une réception n'est jamais acquitté et n'est pas émis (202/202 au balayage, 20/20 sur 2 essais de TOGGLE) → renvoi automatique, sûr |
-| TOGGLE vers un module | se comporte comme **ON** (ED-LI-02 : éteint → allumé, allumé → inchangé) : non proposé par la bibliothèque |
+| ACK | arrive ~85 ms après l'envoi ; le 1er envoi qui suit une réception n'est jamais acquitté (202/202 au balayage) → renvoi automatique ; `tx_guard` impose un silence avant d'émettre (hypothèse : une commande émise juste après une réponse du module peut être perdue) |
+| TOGGLE vers un module | **effet non établi** : état inchangé sur 19 essais où le module était allumé. Soit le TOGGLE est traité comme ON, soit la commande, émise juste après une réponse du module, est perdue. À départager par un TOGGLE envoyé plus de 2 s après toute réception. Non proposé par la bibliothèque |
 
 ## Limites connues
 

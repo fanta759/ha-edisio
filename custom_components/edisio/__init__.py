@@ -11,7 +11,14 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
-from .const import CONF_DEVICES, CONF_PORT, CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL, DOMAIN
+from .const import (
+    CONF_DEVICES,
+    CONF_PORT,
+    CONF_POLL_INTERVAL,
+    DEFAULT_POLL_INTERVAL,
+    DOMAIN,
+    TX_GUARD,
+)
 from .entity import MODELS
 from .hub import DeviceConfig, EdisioHub
 from .pyedisio import EdisioClient, open_serial
@@ -55,7 +62,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EdisioConfigEntry) -> bo
         ) from err
 
     devices = [DeviceConfig.from_dict(d) for d in entry.options.get(CONF_DEVICES, [])]
-    client = EdisioClient(reader, writer)
+    client = EdisioClient(reader, writer, tx_guard=TX_GUARD)
     await client.start()
     hub = EdisioHub(
         client,

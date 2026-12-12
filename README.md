@@ -58,6 +58,12 @@ ou `null`).
 
 * **État des lumières** : les modules n'émettent rien seuls. L'état est relu toutes les
   60 s (réglable), environ 1 s après chaque appui de bouton, et 1 s après chaque commande.
+* **Commandes vérifiées** : l'intégration relit l'état 1 s après chaque commande ; si le module ne
+  l'a pas appliquée (allumage, extinction ou pas de luminosité différent), elle la renvoie, 2 fois au
+  plus, puis affiche l'état réellement lu. Une trame n'est émise que 0,6 s après la dernière réception :
+  des commandes émises juste après une réponse du module semblent parfois perdues (hypothèse).
+  Limite : un changement fait à l'interrupteur dans la seconde qui suit une commande peut être
+  écrasé par ce renvoi.
 * **Variateur** : un nouvel ON sur un variateur déjà allumé le ferait passer à 100 % ; l'intégration
   vérifie donc l'état avant d'envoyer ON. Allumer sans luminosité rétablit le dernier niveau
   (mémorisé par le module). Les 65 niveaux réels du module sont respectés (luminosité Home Assistant

@@ -148,6 +148,15 @@ class EdisioClient:
         await self.close()
 
     @property
+    def tx_guard(self) -> float:
+        """Silence minimal (s) imposé après une réception avant d'émettre."""
+        return self._tx_guard
+
+    @tx_guard.setter
+    def tx_guard(self, value: float) -> None:
+        self._tx_guard = max(0.0, float(value))
+
+    @property
     def is_closed(self) -> bool:
         """Vrai quand la liaison série est fermée ou perdue."""
         return self._closed

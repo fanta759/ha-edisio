@@ -102,9 +102,11 @@ def install():
     _module("homeassistant.config_entries", ConfigEntry=_ConfigEntry, ConfigFlow=_Flow,
             ConfigFlowResult=dict, OptionsFlow=_Flow)
     _module("homeassistant.const", Platform=platform, EntityCategory=category,
-            UnitOfElectricPotential=volt, CONF_NAME="name")
-    _module("homeassistant.core", HomeAssistant=object, callback=lambda func: func)
-    _module("homeassistant.exceptions", ConfigEntryNotReady=_Error, HomeAssistantError=_Error)
+            UnitOfElectricPotential=volt, CONF_NAME="name", ATTR_ENTITY_ID="entity_id")
+    _module("homeassistant.core", HomeAssistant=object, ServiceCall=object,
+            SupportsResponse=enum.Enum("SupportsResponse", "NONE OPTIONAL ONLY"), callback=lambda func: func)
+    _module("homeassistant.exceptions", ConfigEntryNotReady=_Error, HomeAssistantError=_Error,
+            ServiceValidationError=_Error)
     helpers = _module("homeassistant.helpers")
     registry = _module("homeassistant.helpers.device_registry", DeviceInfo=dict, DeviceEntry=object,
                        async_get=None, async_entries_for_config_entry=None)
@@ -118,6 +120,8 @@ def install():
             NumberSelectorMode=enum.Enum("NumberSelectorMode", "BOX SLIDER"))
     helpers.device_registry = registry
     helpers.entity_registry = entity_registry
+    helpers.config_validation = _module("homeassistant.helpers.config_validation",
+                                        config_entry_only_config_schema=lambda domain: {}, entity_id=str)
     helpers.selector = sys.modules["homeassistant.helpers.selector"]
     _module("homeassistant.components")
     _module("homeassistant.components.light", ATTR_BRIGHTNESS="brightness", LightEntity=_Entity,
@@ -127,4 +131,6 @@ def install():
     _module("homeassistant.components.sensor", RestoreSensor=_RestoreSensor,
             SensorDeviceClass=enum.Enum("SensorDeviceClass", {"VOLTAGE": "voltage"}),
             SensorStateClass=enum.Enum("SensorStateClass", {"MEASUREMENT": "measurement"}))
-    _module("voluptuous", Schema=lambda schema: schema, Required=_Required, UNDEFINED=object())
+    _module("voluptuous", Schema=lambda schema: schema, Required=_Required, Optional=_Required,
+            In=lambda options: options, All=lambda *rules: rules, Coerce=lambda kind: kind,
+            Range=lambda **limits: limits, UNDEFINED=object())

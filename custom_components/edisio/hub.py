@@ -152,6 +152,7 @@ class EdisioHub:
         self._channel_listeners: list[Callable[[str, int], None]] = []
         self._battery_listeners: dict[str, list[Callable[[int], None]]] = {}
         self._refresh_lock = asyncio.Lock()
+        self.test_lock = asyncio.Lock()  # un seul test de diagnostic à la fois
         self._timers: dict[object, asyncio.TimerHandle] = {}
         self._tasks: set[asyncio.Task] = set()
         self._poll_task: asyncio.Task | None = None
@@ -220,40 +221,56 @@ class EdisioHub:
     async def async_turn_on(self, pid: str, brightness: int | None = None) -> None:
         device = self.devices[pid]
         state = self.states[pid]
+        if device.kind == KIND_DIMMER and brightness is not None and brightness <= 0:
+            await self.async_turn_off(pid)
+            return
+        previous = (state.is_on, state.brightness)
         try:
-            if device.kind == KIND_DIMMER and brightness is not None:
-                if brightness <= 0:
-                    await self.async_turn_off(pid)
-                    return
-                step = levels.step_from_brightness(brightness)
-                attempts = await self.client.set_brightness(pid, brightness)
-                self._set_optimistic(pid, True, levels.brightness_from_step(step))
-                expectation = _Expectation(True, step, self._command_retries)
-                action = f"luminosité {brightness} (pas {step})"
-            else:
-                if device.kind == KIND_DIMMER:
-                    # Un ON sur un variateur déjà allumé le passe à 100 % : vérifier d'abord.
+            if device.kind == KIND_DIMMER:
+                step = levels.step_from_brightness(brightness) if brightness is not None else state.step
+                if step is None:
+                    # Niveau mémorisé inconnu : un ON passerait un variateur déjà allumé à 100 %,
+                    # on vérifie donc son état avant.
                     await self._ensure_fresh(pid)
                     if state.is_on:
                         _LOGGER.debug("%s : déjà allumé, ON ignoré", device.name)
                         return
-                attempts = await self.client.turn_on(pid)
+                    previous = (state.is_on, state.brightness)
+                    self._set_optimistic(pid, True)
+                    attempts = await self.client.turn_on(pid)
+                    expectation = _Expectation(True, None, self._command_retries)
+                    action = "ON"
+                else:
+                    # Allumer par une commande DIM au niveau voulu (ou au dernier niveau connu) :
+                    # idempotente, sans l'effet « 100 % » d'un ON et sans interrogation préalable.
+                    self._set_optimistic(pid, True, levels.brightness_from_step(step))
+                    attempts = await self.client.set_level(pid, levels.command_percent_for_step(step))
+                    expectation = _Expectation(True, step, self._command_retries)
+                    action = f"niveau (pas {step})"
+            else:
                 self._set_optimistic(pid, True)
+                attempts = await self.client.turn_on(pid)
                 expectation = _Expectation(True, None, self._command_retries)
                 action = "ON"
-        except ConnectionClosedError:
-            self._connection_lost()
+        except EdisioError as err:
+            self._restore(pid, previous)
+            if isinstance(err, ConnectionClosedError):
+                self._connection_lost()
             raise
         _LOGGER.debug("%s : %s envoyé (ACK à l'essai %d)", device.name, action, attempts)
         self._expect(pid, expectation)
 
     async def async_turn_off(self, pid: str) -> None:
+        state = self.states[pid]
+        previous = (state.is_on, state.brightness)
+        self._set_optimistic(pid, False)  # l'interface réagit tout de suite
         try:
             attempts = await self.client.turn_off(pid)
-        except ConnectionClosedError:
-            self._connection_lost()
+        except EdisioError as err:
+            self._restore(pid, previous)
+            if isinstance(err, ConnectionClosedError):
+                self._connection_lost()
             raise
-        self._set_optimistic(pid, False)
         _LOGGER.debug("%s : OFF envoyé (ACK à l'essai %d)", self.devices[pid].name, attempts)
         self._expect(pid, _Expectation(False, None, self._command_retries))
 
@@ -376,6 +393,12 @@ class EdisioHub:
         state.is_on = is_on
         if brightness is not None:
             state.brightness = brightness
+        self._notify_light(pid)
+
+    def _restore(self, pid: str, previous: tuple) -> None:
+        """Annule l'état optimiste d'une commande qui n'a pas pu être envoyée."""
+        state = self.states[pid]
+        state.is_on, state.brightness = previous
         self._notify_light(pid)
 
     def _notify_light(self, pid: str) -> None:

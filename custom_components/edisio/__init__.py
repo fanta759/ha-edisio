@@ -5,16 +5,21 @@ import asyncio
 import logging
 from dataclasses import dataclass
 
+import voluptuous as vol
+
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CONF_DEVICES,
     CONF_PORT,
     CONF_POLL_INTERVAL,
+    ACK_TIMEOUT,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
     TX_GUARD,
@@ -22,6 +27,7 @@ from .const import (
 from .entity import MODELS
 from .hub import DeviceConfig, EdisioHub
 from .pyedisio import EdisioClient, open_serial
+from .selftest import MODES, async_run_test
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,6 +42,67 @@ class EdisioRuntime:
 
 
 type EdisioConfigEntry = ConfigEntry[EdisioRuntime]
+
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+SERVICE_RUN_TEST = "run_test"
+RUN_TEST_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_ENTITY_ID): cv.entity_id,
+        vol.Optional("test", default="on_off"): vol.In(MODES),
+        vol.Optional("repetitions", default=5): vol.All(vol.Coerce(int), vol.Range(min=1, max=10)),
+        vol.Optional("pause", default=2.0): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=30)),
+        vol.Optional("check_delay", default=1.0): vol.All(vol.Coerce(float), vol.Range(min=0.2, max=10)),
+        vol.Optional("tx_guard"): vol.All(vol.Coerce(float), vol.Range(min=0, max=3)),
+    }
+)
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Enregistre le service de test de la bibliothèque (une fois pour toute l'intégration)."""
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_RUN_TEST,
+        _async_run_test,
+        schema=RUN_TEST_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    return True
+
+
+async def _async_run_test(call: ServiceCall) -> dict:
+    hass = call.hass
+    entity_id = call.data[ATTR_ENTITY_ID]
+    item = er.async_get(hass).async_get(entity_id)
+    if item is None or item.platform != DOMAIN or item.domain != "light":
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="not_an_edisio_light",
+            translation_placeholders={"entity_id": entity_id},
+        )
+    entry = hass.config_entries.async_get_entry(item.config_entry_id)
+    runtime = getattr(entry, "runtime_data", None)
+    if runtime is None:
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="entry_not_loaded")
+    try:
+        return await async_run_test(
+            runtime.hub,
+            item.unique_id,
+            mode=call.data.get("test", "on_off"),
+            repetitions=call.data.get("repetitions", 5),
+            pause=call.data.get("pause", 2.0),
+            check_delay=call.data.get("check_delay", 1.0),
+            tx_guard=call.data.get("tx_guard"),
+        )
+    except ValueError as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_test",
+            translation_placeholders={"error": str(err)},
+        ) from err
+    except RuntimeError as err:
+        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="test_running") from err
 
 
 def options_signature(options) -> tuple:
@@ -62,7 +129,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EdisioConfigEntry) -> bo
         ) from err
 
     devices = [DeviceConfig.from_dict(d) for d in entry.options.get(CONF_DEVICES, [])]
-    client = EdisioClient(reader, writer, tx_guard=TX_GUARD)
+    client = EdisioClient(reader, writer, ack_timeout=ACK_TIMEOUT, tx_guard=TX_GUARD)
     await client.start()
     hub = EdisioHub(
         client,

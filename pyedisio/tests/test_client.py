@@ -222,6 +222,14 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         await client.turn_on("AB000002")
         self.assertGreaterEqual(loop.time() - started, 0.14)
 
+    async def test_tx_guard_can_be_changed_at_runtime(self):
+        client, link, _ = await self.make(lambda d, n: ACK_BYTES)
+        self.assertEqual(client.tx_guard, 0.0)
+        client.tx_guard = 0.12
+        self.assertEqual(client.tx_guard, 0.12)
+        client.tx_guard = -1
+        self.assertEqual(client.tx_guard, 0.0)
+
     async def test_tx_guard_does_not_delay_without_a_recent_reception(self):
         client, link, _ = await self.make(lambda d, n: ACK_BYTES, tx_guard=0.3)
         loop = asyncio.get_running_loop()

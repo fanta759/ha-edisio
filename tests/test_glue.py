@@ -1,6 +1,7 @@
 import asyncio
 import importlib
 import importlib.util
+import json
 import sys
 import unittest
 
@@ -9,7 +10,7 @@ import ha_stubs
 
 ha_stubs.install()
 
-from test_hub import DIMMER, ON_OFF, SWITCH, FakeDongle, SimModule, wait_until  # noqa: E402
+from sim import DIMMER, ON_OFF, SWITCH, FakeDongle, SimModule, wait_until  # noqa: E402
 
 
 def load_real_package():
@@ -27,7 +28,7 @@ def load_real_package():
 integration = load_real_package()
 from custom_components.edisio import config_flow  # noqa: E402
 from custom_components.edisio.pyedisio.protocol import Frame  # noqa: E402
-from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError  # noqa: E402
 
 
 class FakeEntry:
@@ -59,8 +60,22 @@ class FakeDeviceRegistry:
 
 
 class FakeRegistryEntry:
-    def __init__(self, entity_id, unique_id, domain):
+    def __init__(self, entity_id, unique_id, domain, platform="edisio", config_entry_id="entry1"):
         self.entity_id, self.unique_id, self.domain = entity_id, unique_id, domain
+        self.platform, self.config_entry_id = platform, config_entry_id
+
+
+class FakeServices:
+    def __init__(self):
+        self.registered = {}
+
+    def async_register(self, domain, service, handler, schema=None, supports_response=None):
+        self.registered[(domain, service)] = {"handler": handler, "supports_response": supports_response}
+
+
+class FakeCall:
+    def __init__(self, hass, data):
+        self.hass, self.data = hass, data
 
 
 class FakeEntityRegistry:
@@ -69,8 +84,13 @@ class FakeEntityRegistry:
             FakeRegistryEntry("event.old_channel", f"{SWITCH}_5", "event"),   # bouton retiré
             FakeRegistryEntry("event.channel_7", f"{SWITCH}_7", "event"),     # bouton conservé
             FakeRegistryEntry("light.salon", DIMMER, "light"),                # pas un bouton
+            FakeRegistryEntry("light.couloir", ON_OFF, "light"),
+            FakeRegistryEntry("light.other", "hue-1", "light", platform="hue", config_entry_id="x"),
         ]
         self.removed = []
+
+    def async_get(self, entity_id):
+        return next((e for e in self.entries if e.entity_id == entity_id), None)
 
     def async_remove(self, entity_id):
         self.removed.append(entity_id)
@@ -94,6 +114,9 @@ class FakeConfigEntries:
     def async_schedule_reload(self, entry_id):
         self.reloads.append(entry_id)
 
+    def async_get_entry(self, entry_id):
+        return getattr(self.hass, "entry", None)
+
 
 class FakeHass:
     class config:
@@ -103,6 +126,7 @@ class FakeHass:
         self.config_entries = FakeConfigEntries(self)
         self.entities = []
         self.pending = []
+        self.services = FakeServices()
 
     def add_entities(self, entities):
         for entity in list(entities):
@@ -144,6 +168,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         integration.dr.async_entries_for_config_entry = lambda reg, entry_id: []
         self.hass = FakeHass()
         self.entry = FakeEntry(device_options())
+        self.hass.entry = self.entry
         self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
         await asyncio.gather(*self.hass.pending)
         self.hub = self.entry.runtime_data.hub
@@ -163,6 +188,31 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e._attr_unique_id for e in self.entities("EdisioBatteryVoltage")],
                          [f"{SWITCH}_battery_voltage"])
         self.assertEqual(self.registry.created[0]["identifiers"], {("edisio", "entry1")})
+
+    async def test_selftest_service_is_registered_and_returns_a_response(self):
+        await integration.async_setup(self.hass, {})
+        registered = self.hass.services.registered[("edisio", "run_test")]
+        self.assertEqual(registered["supports_response"].name, "ONLY")
+
+    async def test_selftest_service_runs_the_library_inside_home_assistant(self):
+        call = FakeCall(self.hass, {"entity_id": "light.salon", "test": "on_off", "repetitions": 1,
+                                    "pause": 0.01, "check_delay": 0.03})
+        result = await integration._async_run_test(call)
+        json.dumps(result)  # le compte rendu doit être sérialisable
+        self.assertEqual(result["device"], "Salon")
+        self.assertEqual((result["summary"]["applied"], result["summary"]["not_applied"]), (2, 0))
+
+    async def test_selftest_service_rejects_entities_of_other_integrations(self):
+        for entity_id in ("light.other", "light.unknown"):
+            with self.assertRaises(ServiceValidationError) as ctx:
+                await integration._async_run_test(FakeCall(self.hass, {"entity_id": entity_id}))
+            self.assertEqual(ctx.exception.kwargs["translation_key"], "not_an_edisio_light")
+
+    async def test_selftest_service_reports_impossible_combinations(self):
+        call = FakeCall(self.hass, {"entity_id": "light.couloir", "test": "brightness"})
+        with self.assertRaises(ServiceValidationError) as ctx:
+            await integration._async_run_test(call)
+        self.assertEqual(ctx.exception.kwargs["translation_key"], "invalid_test")
 
     async def test_devices_are_linked_to_the_dongle_with_via_device_id(self):
         dongle, *children = self.registry.created

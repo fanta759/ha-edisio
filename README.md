@@ -60,14 +60,18 @@ ou `null`).
   60 s (réglable), environ 1 s après chaque appui de bouton, et 1 s après chaque commande.
 * **Commandes vérifiées** : l'intégration relit l'état 1 s après chaque commande ; si le module ne
   l'a pas appliquée (allumage, extinction ou pas de luminosité différent), elle la renvoie, 2 fois au
-  plus, puis affiche l'état réellement lu. Une trame n'est émise que 0,6 s après la dernière réception :
+  plus, puis affiche l'état réellement lu. Une trame n'est émise que 0,3 s après la dernière réception :
   des commandes émises juste après une réponse du module semblent parfois perdues (hypothèse).
   Limite : un changement fait à l'interrupteur dans la seconde qui suit une commande peut être
   écrasé par ce renvoi.
-* **Variateur** : un nouvel ON sur un variateur déjà allumé le ferait passer à 100 % ; l'intégration
-  vérifie donc l'état avant d'envoyer ON. Allumer sans luminosité rétablit le dernier niveau
-  (mémorisé par le module). Les 65 niveaux réels du module sont respectés (luminosité Home Assistant
-  convertie en pas de 1/64).
+* **Variateur** : l'intégration n'envoie jamais ON à un variateur (un ON sur un variateur déjà
+  allumé le fait passer à 100 %). Elle l'allume par une commande de niveau, au dernier niveau
+  connu (mémorisé par le module) ou à la luminosité demandée : c'est plus rapide (aucune
+  interrogation préalable) et sans risque de saut à 100 %. Si le niveau mémorisé est inconnu, elle
+  vérifie l'état avant d'envoyer ON. Les 65 niveaux réels du module sont respectés (luminosité
+  Home Assistant convertie en pas de 1/64).
+* **Réactivité** : l'état affiché change dès que vous cliquez, avant même l'envoi radio ; il est
+  rétabli si la commande échoue. La clé accuse réception 85 à 100 ms après l'envoi.
 * **Boutons** : l'événement a pour type `toggle`, `on`, `off`, `hold_start` ou `hold_end`, et
   pour attribut `action` (`toggle`, `on`, `off`, `hold`, `hold_up`, `hold_down`) selon le mode de
   l'interrupteur (TOGGLE sur tout bouton, ou un bouton ON et un autre OFF). Le matériel n'émet
@@ -90,6 +94,36 @@ cd pyedisio && PYTHONPATH=src:tests python -m unittest discover -s tests   # bib
 Aucune installation de Home Assistant n'est nécessaire (faux modules dans `tests/ha_stubs.py`).
 `scripts/sync_pyedisio.sh` recopie `pyedisio/src/pyedisio` dans le composant : à relancer après
 toute modification de la bibliothèque.
+
+## Tester la bibliothèque dans Home Assistant
+
+Le service `edisio.run_test` envoie de vraies commandes à une lumière **directement par la
+bibliothèque** (sans l'état optimiste ni la vérification de l'intégration), relit ensuite l'état et
+renvoie les délais et la fiabilité. La lumière clignote pendant le test.
+
+*Outils de développement → Actions* → `edisio : Tester la bibliothèque` → choisir la lumière →
+*Exécuter l'action* ; le compte rendu s'affiche sous le formulaire. En YAML :
+
+```yaml
+action: edisio.run_test
+data:
+  entity_id: light.salon
+  test: on_off        # on_off, brightness (variateur) ou query (lectures seules)
+  repetitions: 5
+  pause: 2
+  tx_guard: 0.3       # facultatif : silence avant émission, pour ce test seulement
+```
+
+À lire dans le résultat :
+
+* `send_ms` : délai avant que le dongle accepte la trame (silence imposé + essais) ;
+* `attempts` : nombre d'envois nécessaires (1 = acquittée du premier coup) ;
+* `applied` : la lumière a bien changé (état relu `check_delay` secondes plus tard) ;
+* `read_ms` : durée d'une interrogation ; `summary` regroupe moyennes, maxima et échecs.
+
+Pour comparer des réglages, répéter le test avec `tx_guard` à 0, 0.3 puis 0.6 et regarder
+`not_applied` et `send_ms_avg`. Avec `on_off`, la lumière est d'abord allumée si elle était
+éteinte, pour que chaque étape change vraiment l'état.
 
 ## Dépannage : journaux
 

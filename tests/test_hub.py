@@ -8,94 +8,7 @@ from custom_components.edisio.hub import DeviceConfig, EdisioHub
 from custom_components.edisio.pyedisio import DeviceKind, EdisioClient, EdisioError, levels
 from custom_components.edisio.pyedisio.protocol import Frame
 
-ACK = bytes.fromhex("71680201")
-DIMMER, ON_OFF, SWITCH = "AB000001", "AB000002", "AB000003"
-
-
-class FakeClock:
-    now = 100.0
-
-    def __call__(self):
-        return self.now
-
-
-class SimModule:
-    """Module simulé avec les comportements constatés sur le matériel."""
-
-    def __init__(self, pid, kind, on=False, step=32):
-        self.pid, self.kind, self.on, self.step = pid, kind, on, step
-
-    @property
-    def mid(self):
-        return 0x02 if self.kind == KIND_DIMMER else 0x06
-
-    def status_data(self):
-        if self.kind == KIND_DIMMER:
-            return bytes([2 if self.on else 0, levels.reported_from_step(self.step)])
-        return bytes([1 if self.on else 0])
-
-    def on_command(self):
-        if self.kind == KIND_DIMMER and self.on:
-            self.step = levels.STEPS  # ON sur un variateur déjà allumé : 100 %
-        self.on = True
-
-    def dim_command(self, percent):
-        self.step, self.on = levels.step_from_percent(percent), True
-
-
-class FakeDongle:
-    """Faux dongle : ACK de chaque trame, applique les commandes, répond aux interrogations."""
-
-    def __init__(self, modules):
-        self.reader = asyncio.StreamReader()
-        self.modules = {m.pid: m for m in modules}
-        self.written = []
-        self.silent = set()
-        self.drop_commands = 0  # commandes acquittées mais pas appliquées par le module
-
-    def write(self, data):
-        self.written.append(Frame.from_bytes(bytes(data)))
-        frame = self.written[-1]
-        reply = ACK
-        module = self.modules.get(frame.pid)
-        if module is not None:
-            lost = frame.cmd in (0x01, 0x02, 0x04) and self.drop_commands > 0
-            if lost:
-                self.drop_commands -= 1
-            if frame.cmd == 0x20 and frame.pid not in self.silent:
-                reply += Frame(frame.pid, 1, module.mid, 0x21, 5, 0, 0x21,
-                               module.status_data()).to_bytes()
-            elif frame.cmd == 0x01 and not lost:
-                module.on_command()
-            elif frame.cmd == 0x02 and not lost:
-                module.on = False
-            elif frame.cmd == 0x04 and not lost:
-                module.dim_command(frame.data[0])
-        asyncio.get_running_loop().call_later(0.003, self._feed, reply)
-
-    def _feed(self, data):
-        if not self.reader._eof:  # la clé est débranchée : plus rien n'arrive
-            self.reader.feed_data(data)
-
-    async def drain(self):
-        pass
-
-    def close(self):
-        pass
-
-    async def wait_closed(self):
-        pass
-
-    def commands(self, cmd, pid=None):
-        return [f for f in self.written if f.cmd == cmd and (pid is None or f.pid == pid)]
-
-
-async def wait_until(predicate, timeout=1.5):
-    end = asyncio.get_running_loop().time() + timeout
-    while not predicate():
-        if asyncio.get_running_loop().time() > end:
-            raise AssertionError("condition non atteinte à temps")
-        await asyncio.sleep(0.01)
+from sim import ACK, DIMMER, ON_OFF, SWITCH, FakeClock, FakeDongle, SimModule, wait_until  # noqa: E402
 
 
 class HubTests(unittest.IsolatedAsyncioTestCase):
@@ -153,12 +66,14 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((hub.states[DIMMER].is_on, hub.states[DIMMER].brightness), (True, 128))
         self.assertEqual((self.modules[DIMMER].on, self.modules[DIMMER].step), (True, 32))
 
-    async def test_turn_on_when_already_on_sends_nothing(self):
+    async def test_turn_on_when_already_on_keeps_the_level(self):
         hub = await self.make([SimModule(DIMMER, KIND_DIMMER, on=True, step=32),
                                SimModule(ON_OFF, KIND_ON_OFF)])
         await self.settle()
         await hub.async_turn_on(DIMMER)
-        self.assertEqual(self.dongle.commands(0x01, DIMMER), [])
+        self.assertEqual(self.dongle.commands(0x01, DIMMER), [])  # jamais de ON sur un variateur
+        self.assertEqual([f.data for f in self.dongle.commands(0x04, DIMMER)],
+                         [bytes([levels.command_percent_for_step(32)])])
         self.assertEqual(self.modules[DIMMER].step, 32)  # pas passé à 100 %
 
     async def test_turn_on_when_off_restores_memorised_level(self):
@@ -166,21 +81,51 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
                                SimModule(ON_OFF, KIND_ON_OFF)])
         await self.settle()
         await hub.async_turn_on(DIMMER)
-        self.assertEqual(len(self.dongle.commands(0x01, DIMMER)), 1)
+        self.assertEqual(self.dongle.commands(0x01, DIMMER), [])
+        self.assertEqual([f.data for f in self.dongle.commands(0x04, DIMMER)],
+                         [bytes([levels.command_percent_for_step(20)])])
+        self.assertEqual((self.modules[DIMMER].on, self.modules[DIMMER].step), (True, 20))
         await wait_until(lambda: hub.states[DIMMER].brightness == levels.brightness_from_step(20))
         self.assertTrue(hub.states[DIMMER].is_on)
 
-    async def test_stale_state_is_rechecked_before_on(self):
-        clock = FakeClock()
-        hub = await self.make(hub_clock=clock)
+    async def test_turn_on_is_safe_when_the_light_was_switched_on_elsewhere(self):
+        hub = await self.make()
         await self.settle()
         self.assertFalse(hub.states[DIMMER].is_on)
         self.modules[DIMMER].on = True  # allumé à l'interrupteur, le hub ne le sait pas
+        await hub.async_turn_on(DIMMER)
+        self.assertEqual(self.dongle.commands(0x01, DIMMER), [])
+        self.assertEqual(self.modules[DIMMER].step, 32)  # niveau conservé, pas de saut à 100 %
+        self.assertTrue(hub.states[DIMMER].is_on)
+
+    async def test_unknown_level_falls_back_to_a_checked_on(self):
+        clock = FakeClock()
+        hub = await self.make(hub_clock=clock)
+        await self.settle()
+        hub.states[DIMMER].step = None  # niveau mémorisé inconnu
         clock.now += 10
+        self.modules[DIMMER].on = True  # déjà allumé : ne pas envoyer ON (100 %)
         await hub.async_turn_on(DIMMER)
         self.assertEqual(self.dongle.commands(0x01, DIMMER), [])
         self.assertEqual(self.modules[DIMMER].step, 32)
-        self.assertTrue(hub.states[DIMMER].is_on)
+        # éteint et niveau inconnu : un ON est alors envoyé
+        self.modules[DIMMER].on = False
+        hub.states[DIMMER].step = None
+        clock.now += 10
+        await hub.async_turn_on(DIMMER)
+        self.assertEqual(len(self.dongle.commands(0x01, DIMMER)), 1)
+        self.assertTrue(self.modules[DIMMER].on)
+
+    async def test_state_changes_before_sending_and_is_restored_on_failure(self):
+        hub = await self.make()
+        await self.settle()
+        seen = []
+        hub.add_light_listener(ON_OFF, lambda: seen.append(hub.states[ON_OFF].is_on))
+        self.dongle.ack = False  # le dongle n'acquitte plus rien
+        with self.assertRaises(EdisioError):
+            await hub.async_turn_on(ON_OFF)
+        self.assertEqual(seen, [True, False])  # optimiste d'abord, puis annulé
+        self.assertFalse(hub.states[ON_OFF].is_on)
 
     async def test_turn_off(self):
         hub = await self.make([SimModule(DIMMER, KIND_DIMMER, on=True, step=32),

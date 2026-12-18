@@ -101,6 +101,13 @@
         "4": "4 buttons (channels 1, 3, 7 and 8)",
         "5": "5 buttons (channels 1, 3, 5, 7 and 8)"
       }
+    },
+    "test": {
+      "options": {
+        "on_off": "On / off",
+        "brightness": "Brightness changes (dimmer)",
+        "query": "State reads"
+      }
     }
   },
   "entity": {
@@ -132,6 +139,50 @@
     },
     "command_failed": {
       "message": "Command to {name} had no effect: {error}"
+    },
+    "not_an_edisio_light": {
+      "message": "{entity_id} is not a light of the edisio integration."
+    },
+    "entry_not_loaded": {
+      "message": "The edisio integration is not loaded."
+    },
+    "invalid_test": {
+      "message": "Test not possible: {error}"
+    },
+    "test_running": {
+      "message": "A test is already running."
+    }
+  },
+  "services": {
+    "run_test": {
+      "name": "Test the library",
+      "description": "Sends real commands to a light through the library (without the integration's optimistic state and verification) and measures delays and reliability. The light flashes during the test; the result is shown under the form.",
+      "fields": {
+        "entity_id": {
+          "name": "Light",
+          "description": "edisio light to test."
+        },
+        "test": {
+          "name": "Test",
+          "description": "What to test: on/off, brightness changes (dimmer) or plain state reads."
+        },
+        "repetitions": {
+          "name": "Repetitions",
+          "description": "Number of repetitions (one repetition = off then on)."
+        },
+        "pause": {
+          "name": "Pause",
+          "description": "Wait between two actions."
+        },
+        "check_delay": {
+          "name": "Check delay",
+          "description": "Wait before reading the state back to check the command was applied."
+        },
+        "tx_guard": {
+          "name": "Silence before sending",
+          "description": "Overrides, during the test only, the silence imposed after a reception before transmitting (default 0.3 s)."
+        }
+      }
     }
   }
 }

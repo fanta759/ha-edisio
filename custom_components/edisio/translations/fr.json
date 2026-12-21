@@ -26,7 +26,7 @@
           "remove_device": "Supprimer des appareils",
           "settings": "Réglages",
           "edit_buttons": "Modifier le nombre de boutons d'un interrupteur",
-          "associate": "Associer un interrupteur à des lumières"
+          "associate": "Associer les boutons d'un interrupteur à des lumières"
         }
       },
       "add_device": {
@@ -51,7 +51,7 @@
       },
       "settings": {
         "title": "Réglages",
-        "description": "Les modules n'envoient pas leur état seuls : il est relu à cet intervalle, et une seconde après chaque appui de bouton (lumières associées à l'interrupteur). 0 désactive l'interrogation périodique : la clé est alors seulement contrôlée toutes les 15 minutes sans activité. Un état changé autrement (minuterie, autre télécommande) n'est alors plus vu.",
+        "description": "Les modules n'envoient pas leur état seuls : il est relu à cet intervalle, et une seconde après l'appui d'un bouton (lumières associées à ce bouton). 0 désactive l'interrogation périodique : la clé est alors seulement contrôlée après 15 minutes sans échange. Un état changé autrement (minuterie, bouton sans association, autre télécommande) n'est alors plus vu.",
         "data": {
           "poll_interval": "Interrogation périodique (secondes, 0 : désactivée)"
         }
@@ -77,17 +77,24 @@
         }
       },
       "associate": {
-        "title": "Associer un interrupteur",
-        "description": "Après un appui sur un interrupteur, seules les lumières qui lui sont associées sont relues (toutes s'il n'a pas d'association).",
+        "title": "Associer des boutons",
+        "description": "Après un appui sur un bouton, seules les lumières qui lui sont associées sont relues. Un bouton sans association ne déclenche aucune relecture.",
         "data": {
           "pid": "Interrupteur"
         }
       },
-      "associate_targets": {
+      "associate_buttons": {
         "title": "{name}",
-        "description": "Lumières commandées par cet interrupteur (appairées avec lui). Aucune sélection : toutes les lumières sont relues après un appui.",
+        "description": "Pour chaque bouton, les lumières qu'il commande (appairées avec lui) :\n{buttons}\n\nAucune sélection : pas de relecture après un appui sur ce bouton.",
         "data": {
-          "targets": "Lumières associées"
+          "channel_1": "Canal 1",
+          "channel_2": "Canal 2",
+          "channel_3": "Canal 3",
+          "channel_4": "Canal 4",
+          "channel_5": "Canal 5",
+          "channel_6": "Canal 6",
+          "channel_7": "Canal 7",
+          "channel_8": "Canal 8"
         }
       }
     },

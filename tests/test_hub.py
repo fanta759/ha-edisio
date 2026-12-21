@@ -13,7 +13,7 @@ from sim import ACK, DIMMER, ON_OFF, SWITCH, FakeClock, FakeDongle, SimModule, w
 
 class HubTests(unittest.IsolatedAsyncioTestCase):
     async def make(self, modules=None, *, hub_clock=None, client_clock=None, poll_interval=1000,
-                   switch_targets=(), **hub_kwargs):
+                   switch_links=(), **hub_kwargs):
         modules = modules if modules is not None else [
             SimModule(DIMMER, KIND_DIMMER, on=False, step=32),
             SimModule(ON_OFF, KIND_ON_OFF, on=False),
@@ -27,7 +27,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         await self.client.start()
         devices = [DeviceConfig(DIMMER, "Salon", KIND_DIMMER),
                    DeviceConfig(ON_OFF, "Couloir", KIND_ON_OFF),
-                   DeviceConfig(SWITCH, "Interrupteur", KIND_SWITCH, targets=tuple(switch_targets))]
+                   DeviceConfig(SWITCH, "Interrupteur", KIND_SWITCH, links=tuple(switch_links))]
         options = dict(poll_interval=poll_interval, refresh_delay=0.05, button_refresh_delay=0.05,
                        hold_refresh_delay=0.05)
         options.update(hub_kwargs)
@@ -185,7 +185,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
     # --- interrupteurs ----------------------------------------------------
 
     async def test_press_emits_event_and_refreshes_lights(self):
-        hub = await self.make()
+        hub = await self.make(switch_links=[(7, (DIMMER,))])
         await self.settle()
         events = []
         hub.add_button_listener(lambda *a: events.append(a))
@@ -194,8 +194,8 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         await wait_until(lambda: hub.states[DIMMER].is_on)
         self.assertEqual(events, [(SWITCH, 7, "toggle", {"action": "toggle"})])
 
-    async def test_press_refreshes_only_the_linked_lights(self):
-        hub = await self.make(switch_targets=[ON_OFF])
+    async def test_press_refreshes_only_the_lights_linked_to_the_button(self):
+        hub = await self.make(switch_links=[(7, (ON_OFF,)), (8, (DIMMER,))])
         await self.settle()
         before = len(self.dongle.commands(0x20, DIMMER))
         self.modules[ON_OFF].on = True
@@ -204,12 +204,26 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.1)
         self.assertEqual(len(self.dongle.commands(0x20, DIMMER)), before)  # pas relu
 
-    async def test_press_without_link_refreshes_every_light(self):
-        hub = await self.make()
+    async def test_press_on_an_unlinked_button_refreshes_nothing(self):
+        hub = await self.make(switch_links=[(8, (DIMMER,))])
         await self.settle()
+        events = []
+        hub.add_button_listener(lambda *a: events.append(a))
         before = len(self.dongle.commands(0x20))
         self.feed(Frame(SWITCH, 7, 1, 30, 1, 0, 0x03))
-        await wait_until(lambda: len(self.dongle.commands(0x20)) == before + 2)
+        await wait_until(lambda: events)
+        await asyncio.sleep(0.2)
+        self.assertEqual(len(self.dongle.commands(0x20)), before)
+
+    def test_links_round_trip_and_legacy_targets(self):
+        device = DeviceConfig.from_dict({"pid": SWITCH, "name": "I", "kind": "switch",
+                                         "channels": [7, 8], "links": {"7": [ON_OFF], "8": []}})
+        self.assertEqual(device.targets_for(7), (ON_OFF,))
+        self.assertEqual(device.targets_for(8), ())
+        self.assertEqual(device.as_dict()["links"], {"7": [ON_OFF]})
+        legacy = DeviceConfig.from_dict({"pid": SWITCH, "name": "I", "kind": "switch",
+                                         "channels": [7, 8], "targets": [DIMMER]})
+        self.assertEqual((legacy.targets_for(7), legacy.targets_for(8)), ((DIMMER,), (DIMMER,)))
 
     # --- clé figée et interrogation -----------------------------------------
 

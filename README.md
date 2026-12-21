@@ -57,14 +57,15 @@ ou `null`).
 ## Comportement
 
 * **État des lumières** : les modules n'émettent rien seuls. L'état est relu toutes les
-  60 s (réglable, *Configurer → Réglages*), environ 1 s après chaque appui de bouton, et 1 s
-  après chaque commande.
-* **Associer un interrupteur à ses lumières** (*Configurer → Associer un interrupteur à des
-  lumières*) : après un appui, seules les lumières associées sont relues (toutes sans
-  association). Cela réduit le trafic radio. Avec des associations, on peut **désactiver
-  l'interrogation périodique** (valeur 0) : la clé est alors seulement contrôlée par une
-  interrogation après 15 min sans échange. Limite : un état changé autrement (minuterie du
-  module, télécommande non configurée) n'est alors plus vu.
+  60 s (réglable, *Configurer → Réglages*), environ 1 s après l'appui d'un bouton associé (voir
+  ci-dessous), et 1 s après chaque commande.
+* **Associer chaque bouton à ses lumières** (*Configurer → Associer les boutons d'un interrupteur
+  à des lumières*) : après un appui sur un bouton, seules les lumières associées à ce bouton sont
+  relues. **Un bouton sans association ne déclenche aucune relecture** (comportement par défaut
+  depuis la 0.1.5). Cela réduit le trafic radio. On peut aussi **désactiver l'interrogation
+  périodique** (valeur 0) : la clé est alors seulement contrôlée par une interrogation après
+  15 min sans échange. Limite : un état changé autrement (minuterie du module, bouton sans
+  association, télécommande non configurée) n'est alors plus vu.
 * **Commandes vérifiées** : l'intégration relit l'état 1 s après chaque commande ; si le module ne
   l'a pas appliquée (allumage, extinction ou pas de luminosité différent), elle la renvoie, 2 fois au
   plus, puis affiche l'état réellement lu. Une trame n'est émise que 0,3 s après la dernière réception :

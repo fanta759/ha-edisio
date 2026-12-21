@@ -26,7 +26,7 @@
           "remove_device": "Remove devices",
           "settings": "Settings",
           "edit_buttons": "Change the number of buttons of a switch",
-          "associate": "Link a switch to lights"
+          "associate": "Link a switch's buttons to lights"
         }
       },
       "add_device": {
@@ -51,7 +51,7 @@
       },
       "settings": {
         "title": "Settings",
-        "description": "Modules do not report their state on their own: it is read at this interval, and one second after each button press (lights linked to the switch). 0 disables periodic polling: the dongle is then only checked every 15 minutes without activity. A state changed otherwise (timer, another remote) is then no longer seen.",
+        "description": "Modules do not report their state on their own: it is read at this interval, and one second after a button press (lights linked to that button). 0 disables periodic polling: the dongle is then only checked after 15 minutes without exchange. A state changed otherwise (timer, unlinked button, another remote) is then no longer seen.",
         "data": {
           "poll_interval": "Periodic polling (seconds, 0: disabled)"
         }
@@ -77,17 +77,24 @@
         }
       },
       "associate": {
-        "title": "Link a switch",
-        "description": "After a switch press, only the lights linked to it are read back (all of them if it has no link).",
+        "title": "Link buttons",
+        "description": "After a button press, only the lights linked to that button are read back. A button without links triggers no read-back.",
         "data": {
           "pid": "Switch"
         }
       },
-      "associate_targets": {
+      "associate_buttons": {
         "title": "{name}",
-        "description": "Lights controlled by this switch (paired with it). No selection: every light is read back after a press.",
+        "description": "For each button, the lights it controls (paired with it):\n{buttons}\n\nNo selection: no read-back after pressing this button.",
         "data": {
-          "targets": "Linked lights"
+          "channel_1": "Channel 1",
+          "channel_2": "Channel 2",
+          "channel_3": "Channel 3",
+          "channel_4": "Channel 4",
+          "channel_5": "Channel 5",
+          "channel_6": "Channel 6",
+          "channel_7": "Channel 7",
+          "channel_8": "Channel 8"
         }
       }
     },

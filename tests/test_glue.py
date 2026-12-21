@@ -63,6 +63,7 @@ class FakeRegistryEntry:
     def __init__(self, entity_id, unique_id, domain, platform="edisio", config_entry_id="entry1"):
         self.entity_id, self.unique_id, self.domain = entity_id, unique_id, domain
         self.platform, self.config_entry_id = platform, config_entry_id
+        self.name = self.original_name = None
 
 
 class FakeServices:
@@ -91,6 +92,10 @@ class FakeEntityRegistry:
 
     def async_get(self, entity_id):
         return next((e for e in self.entries if e.entity_id == entity_id), None)
+
+    def async_get_entity_id(self, domain, platform, unique_id):
+        return next((e.entity_id for e in self.entries
+                     if (e.domain, e.platform, e.unique_id) == (domain, platform, unique_id)), None)
 
     def async_remove(self, entity_id):
         self.removed.append(entity_id)
@@ -343,7 +348,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_signature_includes_associations(self):
         options = device_options()
         before = integration.options_signature(options)
-        options["devices"][2]["targets"] = [DIMMER]
+        options["devices"][2]["links"] = {"7": [DIMMER]}
         self.assertNotEqual(integration.options_signature(options), before)
 
     async def test_battery_voltage(self):
@@ -429,7 +434,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         done = await flow.async_step_add_switch_buttons({"buttons": "4"})
         added = done["data"]["devices"][-1]
         self.assertEqual(added, {"pid": "99887766", "name": "Chambre", "kind": "switch",
-                                 "channels": [1, 3, 7, 8], "buttons": 4, "targets": []})
+                                 "channels": [1, 3, 7, 8], "buttons": 4, "links": {}})
 
     async def test_suggested_button_count_follows_heard_channels(self):
         dongle = FakeDongle([])
@@ -463,7 +468,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         await flow.async_step_add_device({"pid": "11223344"})
         done = await flow.async_step_add_device_details({"name": "Cuisine", "kind": "on_off"})
         self.assertEqual(done["data"]["devices"][-1],
-                         {"pid": "11223344", "name": "Cuisine", "kind": "on_off", "channels": [], "buttons": 0, "targets": []})
+                         {"pid": "11223344", "name": "Cuisine", "kind": "on_off", "channels": [], "buttons": 0, "links": {}})
 
     async def test_edit_number_of_buttons(self):
         flow = self.options_flow()
@@ -492,23 +497,40 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         result = await flow.async_step_settings({"poll_interval": 0})
         self.assertEqual(result["data"]["poll_interval"], 0)
 
-    async def test_associate_switch_with_lights(self):
+    async def test_associate_buttons_with_lights(self):
         flow = self.options_flow()
+        flow.config_entry.options["devices"][2]["targets"] = [DIMMER]  # association 0.1.4
         form = await flow.async_step_associate()
         self.assertEqual(form["step_id"], "associate")
-        targets = await flow.async_step_associate({"pid": SWITCH})
-        self.assertEqual(targets["step_id"], "associate_targets")
-        self.assertEqual(list(targets["data_schema"])[0].default, [])
-        done = await flow.async_step_associate_targets({"targets": [ON_OFF, "DEADBEEF"]})
+        buttons = await flow.async_step_associate({"pid": SWITCH})
+        self.assertEqual(buttons["step_id"], "associate_buttons")
+        fields = {f.key: f.default for f in buttons["data_schema"]}
+        self.assertEqual(fields, {"channel_2": [DIMMER], "channel_7": [DIMMER], "channel_8": [DIMMER]})
+        done = await flow.async_step_associate_buttons(
+            {"channel_2": [], "channel_7": [ON_OFF, "DEADBEEF"], "channel_8": [DIMMER, ON_OFF]})
         saved = {d["pid"]: d for d in done["data"]["devices"]}
-        self.assertEqual(saved[SWITCH]["targets"], [ON_OFF])  # identifiant inconnu ignoré
+        self.assertEqual(saved[SWITCH]["links"], {"7": [ON_OFF], "8": [DIMMER, ON_OFF]})
+        self.assertNotIn("targets", saved[SWITCH])
+
+    async def test_button_names_come_from_the_entity_registry(self):
+        flow = self.options_flow()
+        registry = FakeEntityRegistry()
+        registry.entries[1].name = "Led évier"
+        registry.entries[1].original_name = None
+        original = config_flow.er.async_get
+        config_flow.er.async_get = lambda hass: registry
+        try:
+            text = flow._button_names(SWITCH, [5, 7])
+        finally:
+            config_flow.er.async_get = original
+        self.assertEqual(text, "- canal 5 : event.old_channel\n- canal 7 : Led évier")
 
     async def test_removed_light_leaves_associations(self):
         flow = self.options_flow()
-        flow.config_entry.options["devices"][2]["targets"] = [DIMMER, ON_OFF]
+        flow.config_entry.options["devices"][2]["links"] = {"7": [DIMMER, ON_OFF], "8": [ON_OFF]}
         result = await flow.async_step_remove_device({"remove": [ON_OFF]})
         saved = {d["pid"]: d for d in result["data"]["devices"]}
-        self.assertEqual(saved[SWITCH]["targets"], [DIMMER])
+        self.assertEqual(saved[SWITCH]["links"], {"7": [DIMMER]})
 
     async def test_remove_devices(self):
         flow = self.options_flow()

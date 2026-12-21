@@ -11,6 +11,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_NAME
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 
 from .const import (
@@ -22,7 +23,7 @@ from .const import (
     CONF_POLL_INTERVAL,
     CONF_PORT,
     CONF_REMOVE,
-    CONF_TARGETS,
+    CONF_LINKS,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
     KIND_DIMMER,
@@ -333,13 +334,13 @@ class EdisioOptionsFlow(OptionsFlow):
     async def async_step_associate(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Choix de l'interrupteur dont on indique les lumières commandées."""
+        """Choix de l'interrupteur dont on associe les boutons à des lumières."""
         switches = self._switches()
         if not switches:
             return self.async_abort(reason="no_switches")
         if user_input is not None:
             self._pid = user_input[CONF_PID]
-            return await self.async_step_associate_targets()
+            return await self.async_step_associate_buttons()
         schema = vol.Schema(
             {
                 vol.Required(CONF_PID): selector.SelectSelector(
@@ -352,10 +353,28 @@ class EdisioOptionsFlow(OptionsFlow):
         )
         return self.async_show_form(step_id="associate", data_schema=schema)
 
-    async def async_step_associate_targets(
+    def _button_names(self, pid: str, channels) -> str:
+        """« canal 3 : Bouton cuisine » pour chaque bouton, d'après le nom de son entité."""
+        lines = []
+        word = "canal" if self.hass.config.language[:2] == "fr" else "channel"
+        try:
+            registry = er.async_get(self.hass)
+        except Exception:  # noqa: BLE001
+            registry = None
+        for channel in channels:
+            name = ""
+            if registry is not None:
+                entity_id = registry.async_get_entity_id("event", DOMAIN, f"{pid}_{channel}")
+                entry = registry.async_get(entity_id) if entity_id else None
+                if entry is not None:
+                    name = entry.name or entry.original_name or entity_id
+            lines.append(f"- {word} {channel}" + (f" : {name}" if name else ""))
+        return "\n".join(lines)
+
+    async def async_step_associate_buttons(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Lumières relues après un appui sur cet interrupteur (aucune : toutes)."""
+        """Lumières relues après un appui sur chaque bouton (aucune : pas de relecture)."""
         devices = self._devices()
         current = next(
             (d for d in devices if d["pid"] == self._pid and d["kind"] == KIND_SWITCH), None
@@ -363,27 +382,41 @@ class EdisioOptionsFlow(OptionsFlow):
         if current is None:
             return self.async_abort(reason="no_switches")
         lights = self._lights()
+        channels = sorted(int(c) for c in current.get("channels", []))
+        links = {int(ch): pids for ch, pids in DeviceConfig.from_dict(current).links}
         if user_input is not None:
             known = {d["pid"] for d in lights}
-            current[CONF_TARGETS] = [pid for pid in user_input.get(CONF_TARGETS, []) if pid in known]
+            saved = {}
+            for channel in channels:
+                pids = [p for p in user_input.get(f"channel_{channel}", []) if p in known]
+                if pids:
+                    saved[str(channel)] = pids
+            current[CONF_LINKS] = saved
+            current.pop("targets", None)  # ancienne association par interrupteur (0.1.4)
             return self._save(**{CONF_DEVICES: devices})
+        options = self._device_options(lights)
         schema = vol.Schema(
             {
-                vol.Optional(CONF_TARGETS, default=list(current.get(CONF_TARGETS, []))): (
+                vol.Optional(f"channel_{channel}", default=list(links.get(channel, ()))): (
                     selector.SelectSelector(
                         selector.SelectSelectorConfig(
-                            options=self._device_options(lights),
+                            options=options,
                             multiple=True,
-                            mode=selector.SelectSelectorMode.LIST,
+                            mode=selector.SelectSelectorMode.DROPDOWN,
                         )
                     )
                 )
+                for channel in channels
             }
         )
         return self.async_show_form(
-            step_id="associate_targets",
+            step_id="associate_buttons",
             data_schema=schema,
-            description_placeholders={"name": current["name"], "pid": current["pid"]},
+            description_placeholders={
+                "name": current["name"],
+                "pid": current["pid"],
+                "buttons": self._button_names(current["pid"], channels),
+            },
         )
 
     # --- suppression ------------------------------------------------------
@@ -398,8 +431,12 @@ class EdisioOptionsFlow(OptionsFlow):
             removed = set(user_input[CONF_REMOVE])
             kept = [d for d in devices if d["pid"] not in removed]
             for device in kept:  # une lumière supprimée sort aussi des associations
-                if device.get(CONF_TARGETS):
-                    device[CONF_TARGETS] = [p for p in device[CONF_TARGETS] if p not in removed]
+                if device.get(CONF_LINKS):
+                    links = {
+                        ch: [p for p in pids if p not in removed]
+                        for ch, pids in device[CONF_LINKS].items()
+                    }
+                    device[CONF_LINKS] = {ch: pids for ch, pids in links.items() if pids}
             return self._save(**{CONF_DEVICES: kept})
         schema = vol.Schema(
             {

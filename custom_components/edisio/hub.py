@@ -4,7 +4,7 @@ Le hub possède le client pyedisio et tient à jour l'état des lumières :
 
 * interrogation périodique (désactivable), puis une seconde environ après chaque appui de
   bouton (les modules n'émettent rien seuls quand un interrupteur appairé les commande) : seules
-  les lumières associées à l'interrupteur sont relues, toutes s'il n'a pas d'association ;
+  les lumières associées à ce bouton sont relues, aucune s'il n'a pas d'association ;
 * détection d'une clé figée (elle n'acquitte plus rien alors que le port reste ouvert) ;
 * état optimiste après une commande, vérifié par une interrogation ;
 * un variateur déjà allumé ne reçoit jamais ON (il passerait à 100 %) ;
@@ -64,7 +64,8 @@ class DeviceConfig:
     kind: str
     channels: tuple[int, ...] = ()  # canaux des boutons (interrupteurs seulement)
     buttons: int = 0  # nombre de boutons utilisables, 1 à 5 (interrupteurs seulement)
-    targets: tuple[str, ...] = ()  # lumières commandées par l'interrupteur (relues après un appui)
+    # lumières commandées par chaque bouton (canal → identifiants), relues après un appui
+    links: tuple[tuple[int, tuple[str, ...]], ...] = ()
 
     @classmethod
     def from_dict(cls, data: dict) -> "DeviceConfig":
@@ -74,8 +75,12 @@ class DeviceConfig:
             kind=data["kind"],
             channels=tuple(sorted(int(c) for c in data.get("channels", []))),
             buttons=int(data.get("buttons", 0)),
-            targets=tuple(normalize_pid(t) for t in data.get("targets", [])),
+            links=_parse_links(data),
         )
+
+    def targets_for(self, channel: int) -> tuple[str, ...]:
+        """Lumières associées à un bouton (vide : aucune relecture après un appui)."""
+        return dict(self.links).get(channel, ())
 
     def as_dict(self) -> dict:
         return {
@@ -84,8 +89,21 @@ class DeviceConfig:
             "kind": self.kind,
             "channels": list(self.channels),
             "buttons": self.buttons,
-            "targets": list(self.targets),
+            "links": {str(ch): list(pids) for ch, pids in self.links},
         }
+
+
+def _parse_links(data: dict) -> tuple[tuple[int, tuple[str, ...]], ...]:
+    links = {
+        int(ch): tuple(normalize_pid(p) for p in pids)
+        for ch, pids in (data.get("links") or {}).items()
+        if pids
+    }
+    # 0.1.4 : association par interrupteur (« targets »), étendue à tous ses boutons
+    legacy = tuple(normalize_pid(p) for p in data.get("targets", []))
+    if legacy and not links:
+        links = {int(ch): legacy for ch in data.get("channels", [])}
+    return tuple(sorted(links.items()))
 
 
 @dataclass
@@ -519,7 +537,7 @@ class EdisioHub:
         event_type = _PRESS_EVENT_TYPES.get(event.action)
         if event_type is not None:
             self._emit_button(event.pid, event.channel, event_type, event.action.value)
-            self._schedule_refresh_for(device, self._button_refresh_delay)
+            self._schedule_refresh_for(device, event.channel, self._button_refresh_delay)
 
     def _on_hold(self, hold: ButtonHold) -> None:
         self._note_heard(hold.pid, DeviceKind.BUTTON, hold.channel)
@@ -532,7 +550,7 @@ class EdisioHub:
             hold.pid, hold.channel, EVENT_HOLD_START if started else EVENT_HOLD_END, hold.action.value
         )
         if not started:
-            self._schedule_refresh_for(device, self._hold_refresh_delay)
+            self._schedule_refresh_for(device, hold.channel, self._hold_refresh_delay)
 
     def _ensure_channel(self, device: DeviceConfig, channel: int) -> None:
         if channel in device.channels:
@@ -571,10 +589,12 @@ class EdisioHub:
 
         self._timers[key] = asyncio.get_running_loop().call_later(delay, fire)
 
-    def _schedule_refresh_for(self, switch: DeviceConfig, delay: float) -> None:
-        """Relit les lumières associées à l'interrupteur, ou toutes s'il n'en a pas."""
-        targets = [pid for pid in switch.targets if pid in self.states] or list(self.states)
+    def _schedule_refresh_for(self, switch: DeviceConfig, channel: int, delay: float) -> None:
+        """Relit les lumières associées au bouton ; aucune s'il n'a pas d'association."""
+        targets = [pid for pid in switch.targets_for(channel) if pid in self.states]
         if not targets:
+            _LOGGER.debug("%s, canal %d : aucune lumière associée, pas de relecture",
+                          switch.name, channel)
             return
         self._pending_refresh.update(targets)
 

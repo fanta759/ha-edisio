@@ -115,7 +115,7 @@ def options_signature(options) -> tuple:
     n'en font pas partie, le nombre de boutons choisi si."""
     devices = tuple(
         sorted(
-            (d["pid"], d["name"], d["kind"], d.get("buttons", 0), tuple(d.get("targets", [])))
+            (d["pid"], d["name"], d["kind"], d.get("buttons", 0), DeviceConfig.from_dict(d).links)
             for d in options.get(CONF_DEVICES, [])
         )
     )

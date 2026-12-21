@@ -9,7 +9,7 @@ CONF_PID = "pid"
 CONF_KIND = "kind"
 CONF_REMOVE = "remove"
 CONF_BUTTONS = "buttons"
-CONF_TARGETS = "targets"
+CONF_LINKS = "links"
 
 DEFAULT_POLL_INTERVAL = 60  # secondes
 TX_GUARD = 0.3  # silence (s) imposé après une réception avant d'émettre une trame

@@ -142,6 +142,19 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         await hub.async_turn_off(ON_OFF)
         self.assertFalse(self.modules[ON_OFF].on)
 
+    async def test_dimmer_configured_as_on_off_is_read_and_switched_with_on(self):
+        # mode variateur coupé dans le module : DIM ignoré, on le configure « on/off »
+        hub = await self.make([SimModule(DIMMER, KIND_DIMMER, on=False, step=64),
+                               SimModule(ON_OFF, KIND_ON_OFF, on=False)])
+        hub.devices[DIMMER] = DeviceConfig(DIMMER, "Salon", KIND_ON_OFF)
+        await hub.async_refresh(DIMMER)
+        self.assertTrue(hub.states[DIMMER].available)
+        self.assertFalse(hub.states[DIMMER].is_on)
+        await hub.async_turn_on(DIMMER)
+        self.assertEqual(len(self.dongle.commands(0x01, DIMMER)), 1)
+        self.assertEqual(self.dongle.commands(0x04, DIMMER), [])
+        await wait_until(lambda: hub.states[DIMMER].is_on and not hub._expected)
+
     async def test_on_off_light_ignores_brightness(self):
         hub = await self.make()
         await self.settle()

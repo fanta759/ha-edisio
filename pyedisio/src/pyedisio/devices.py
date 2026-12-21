@@ -168,10 +168,15 @@ Status = Union[OnOffStatus, DimmerStatus, RawStatus]
 
 
 def decode_status(frame: Frame, kind: DeviceKind | None = None) -> Status:
-    """Décode un REPORT_STATUS ; `kind` force le type si le MID n'est pas reconnu."""
+    """Décode un REPORT_STATUS ; `kind` ne sert que si le MID n'est pas reconnu.
+
+    Le type annoncé par le module prime sur celui configuré : un variateur dont le mode variateur
+    est coupé (réglage du module) peut être configuré « on/off » et répond toujours en variateur.
+    """
     if frame.cmd != Command.REPORT_STATUS:
         raise ValueError("ce n'est pas un REPORT_STATUS")
-    kind = kind or kind_for_mid(frame.mid)
+    announced = kind_for_mid(frame.mid)
+    kind = announced if announced is not DeviceKind.UNKNOWN else kind
     data = frame.data
     if kind is DeviceKind.ON_OFF and len(data) == 1:
         return OnOffStatus(frame.pid, data[0] != 0)

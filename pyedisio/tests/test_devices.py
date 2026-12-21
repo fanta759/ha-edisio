@@ -50,6 +50,11 @@ class StatusTests(unittest.TestCase):
         f = Frame("11223344", 1, 0x7F, 33, 5, 0, 0x21, b"\x01")
         self.assertEqual(decode_status(f, DeviceKind.ON_OFF), OnOffStatus("11223344", True))
 
+    def test_announced_kind_wins_over_configured_kind(self):
+        # variateur dont le mode variateur est coupé, configuré « on/off » : il répond en variateur
+        s = decode_status(frame(DIMMER_ON_50), DeviceKind.ON_OFF)
+        self.assertEqual((type(s), s.is_on), (DimmerStatus, True))
+
     def test_non_status_frame_rejected(self):
         with self.assertRaises(ValueError):
             decode_status(frame(BUTTON_FIRST))

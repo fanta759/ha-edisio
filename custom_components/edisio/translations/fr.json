@@ -26,7 +26,8 @@
           "remove_device": "Supprimer des appareils",
           "settings": "Réglages",
           "edit_buttons": "Modifier le nombre de boutons d'un interrupteur",
-          "associate": "Associer les boutons d'un interrupteur à des lumières"
+          "associate": "Associer les boutons d'un interrupteur à des lumières",
+          "edit_kind": "Modifier le type d'une lumière"
         }
       },
       "add_device": {
@@ -96,6 +97,19 @@
           "channel_7": "Canal 7",
           "channel_8": "Canal 8"
         }
+      },
+      "edit_kind": {
+        "title": "Modifier le type d'une lumière",
+        "data": {
+          "pid": "Lumière"
+        }
+      },
+      "edit_kind_type": {
+        "title": "{name}",
+        "description": "Un variateur dont le mode variateur est coupé (réglage du module) ignore les commandes de luminosité : déclarez-le comme module on/off. L'entité et son identifiant sont conservés.",
+        "data": {
+          "kind": "Type d'appareil"
+        }
       }
     },
     "error": {
@@ -105,7 +119,8 @@
     },
     "abort": {
       "no_devices": "Aucun appareil à supprimer.",
-      "no_switches": "Aucun interrupteur configuré."
+      "no_switches": "Aucun interrupteur configuré.",
+      "no_lights": "Aucune lumière configurée."
     }
   },
   "selector": {

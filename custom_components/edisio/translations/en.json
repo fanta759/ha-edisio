@@ -26,7 +26,8 @@
           "remove_device": "Remove devices",
           "settings": "Settings",
           "edit_buttons": "Change the number of buttons of a switch",
-          "associate": "Link a switch's buttons to lights"
+          "associate": "Link a switch's buttons to lights",
+          "edit_kind": "Change a light's type"
         }
       },
       "add_device": {
@@ -96,6 +97,19 @@
           "channel_7": "Channel 7",
           "channel_8": "Channel 8"
         }
+      },
+      "edit_kind": {
+        "title": "Change a light's type",
+        "data": {
+          "pid": "Light"
+        }
+      },
+      "edit_kind_type": {
+        "title": "{name}",
+        "description": "A dimmer whose dimming mode is disabled (module setting) ignores brightness commands: declare it as an on/off module. The entity and its ID are kept.",
+        "data": {
+          "kind": "Device type"
+        }
       }
     },
     "error": {
@@ -105,7 +119,8 @@
     },
     "abort": {
       "no_devices": "No device to remove.",
-      "no_switches": "No switch configured."
+      "no_switches": "No switch configured.",
+      "no_lights": "No light configured."
     }
   },
   "selector": {

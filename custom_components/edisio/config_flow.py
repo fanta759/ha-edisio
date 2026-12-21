@@ -179,6 +179,8 @@ class EdisioOptionsFlow(OptionsFlow):
             menu.append("edit_buttons")
             if self._lights():
                 menu.append("associate")
+        if self._lights():
+            menu.append("edit_kind")
         menu += ["remove_device", "settings"]
         return self.async_show_menu(step_id="init", menu_options=menu)
 
@@ -325,6 +327,59 @@ class EdisioOptionsFlow(OptionsFlow):
         schema = vol.Schema({vol.Required(CONF_BUTTONS, default=str(known)): self._buttons_selector()})
         return self.async_show_form(
             step_id="edit_buttons_count",
+            data_schema=schema,
+            description_placeholders={"name": current["name"], "pid": current["pid"]},
+        )
+
+    # --- type d'une lumière (variateur ou module on/off) ---------------------
+
+    async def async_step_edit_kind(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choix de la lumière dont on change le type ; son entité est conservée."""
+        lights = self._lights()
+        if not lights:
+            return self.async_abort(reason="no_lights")
+        if user_input is not None:
+            self._pid = user_input[CONF_PID]
+            return await self.async_step_edit_kind_type()
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PID): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=self._device_options(lights),
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(step_id="edit_kind", data_schema=schema)
+
+    async def async_step_edit_kind_type(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        devices = self._devices()
+        current = next(
+            (d for d in devices if d["pid"] == self._pid and d["kind"] in LIGHT_KINDS), None
+        )
+        if current is None:
+            return self.async_abort(reason="no_lights")
+        if user_input is not None:
+            current[CONF_KIND] = user_input[CONF_KIND]
+            return self._save(**{CONF_DEVICES: devices})
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_KIND, default=current[CONF_KIND]): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=list(LIGHT_KINDS),
+                        translation_key="kind",
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="edit_kind_type",
             data_schema=schema,
             description_placeholders={"name": current["name"], "pid": current["pid"]},
         )

@@ -400,7 +400,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_menu_and_settings(self):
         flow = self.options_flow()
         self.assertEqual((await flow.async_step_init())["menu_options"],
-                         ["add_device", "edit_buttons", "associate", "remove_device", "settings"])
+                         ["add_device", "edit_buttons", "associate", "edit_kind", "remove_device", "settings"])
         result = await flow.async_step_settings({"poll_interval": 90})
         self.assertEqual(result["data"]["poll_interval"], 90)
         self.assertEqual(len(result["data"]["devices"]), 3)
@@ -473,7 +473,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_edit_number_of_buttons(self):
         flow = self.options_flow()
         menu = await flow.async_step_init()
-        self.assertEqual(menu["menu_options"], ["add_device", "edit_buttons", "associate", "remove_device", "settings"])
+        self.assertEqual(menu["menu_options"], ["add_device", "edit_buttons", "associate", "edit_kind", "remove_device", "settings"])
         form = await flow.async_step_edit_buttons()
         self.assertEqual(form["step_id"], "edit_buttons")
         count = await flow.async_step_edit_buttons({"pid": SWITCH})
@@ -487,7 +487,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         flow = self.options_flow()
         flow.config_entry.options = {"devices": [{"pid": DIMMER, "name": "Salon", "kind": "dimmer"}]}
         menu = await flow.async_step_init()
-        self.assertEqual(menu["menu_options"], ["add_device", "remove_device", "settings"])
+        self.assertEqual(menu["menu_options"], ["add_device", "edit_kind", "remove_device", "settings"])
         self.assertEqual((await flow.async_step_edit_buttons())["reason"], "no_switches")
 
     async def test_settings_accept_zero_but_refuse_short_intervals(self):
@@ -531,6 +531,22 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         result = await flow.async_step_remove_device({"remove": [ON_OFF]})
         saved = {d["pid"]: d for d in result["data"]["devices"]}
         self.assertEqual(saved[SWITCH]["links"], {"7": [DIMMER]})
+
+    async def test_change_light_type_keeps_the_device(self):
+        flow = self.options_flow()
+        form = await flow.async_step_edit_kind()
+        self.assertEqual(form["step_id"], "edit_kind")
+        kind = await flow.async_step_edit_kind({"pid": DIMMER})
+        self.assertEqual((kind["step_id"], list(kind["data_schema"])[0].default), ("edit_kind_type", "dimmer"))
+        done = await flow.async_step_edit_kind_type({"kind": "on_off"})
+        saved = {d["pid"]: d for d in done["data"]["devices"]}
+        self.assertEqual(saved[DIMMER]["kind"], "on_off")
+        self.assertEqual(saved[DIMMER]["name"], "Salon")
+        self.assertNotEqual(integration.options_signature(done["data"]),
+                            integration.options_signature(device_options()))  # rechargement
+        empty = self.options_flow()
+        empty.config_entry.options = {"devices": []}
+        self.assertEqual((await empty.async_step_edit_kind())["reason"], "no_lights")
 
     async def test_remove_devices(self):
         flow = self.options_flow()

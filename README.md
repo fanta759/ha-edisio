@@ -79,8 +79,9 @@ ou `null`).
   vérifie l'état avant d'envoyer ON. Les 65 niveaux réels du module sont respectés (luminosité
   Home Assistant convertie en pas de 1/64).
 * **Variateur dont le mode variateur est coupé** (réglage avancé du module) : il ignore les
-  commandes de niveau. Déclarez-le comme **module on/off** : l'intégration l'allume alors par ON et
-  lit toujours son état (le module répond en variateur, ce que la bibliothèque accepte).
+  commandes de niveau. Déclarez-le comme **module on/off** (*Configurer → Modifier le type d'une
+  lumière*, l'entité est conservée) : l'intégration l'allume alors par ON et lit toujours son état
+  (le module répond en variateur, ce que la bibliothèque accepte).
 * **Réactivité** : l'état affiché change dès que vous cliquez, avant même l'envoi radio ; il est
   rétabli si la commande échoue. La clé accuse réception 85 à 100 ms après l'envoi.
 * **Boutons** : l'événement a pour type `toggle`, `on`, `off`, `hold_start` ou `hold_end`, et

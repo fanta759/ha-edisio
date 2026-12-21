@@ -9,11 +9,12 @@ CONF_PID = "pid"
 CONF_KIND = "kind"
 CONF_REMOVE = "remove"
 CONF_BUTTONS = "buttons"
+CONF_TARGETS = "targets"
 
 DEFAULT_POLL_INTERVAL = 60  # secondes
 TX_GUARD = 0.3  # silence (s) imposé après une réception avant d'émettre une trame
 ACK_TIMEOUT = 0.15  # attente (s) de l'accusé du dongle, qui arrive 85 à 100 ms après l'envoi
-MIN_POLL_INTERVAL = 15
+MIN_POLL_INTERVAL = 15  # 0 désactive l'interrogation périodique
 MAX_POLL_INTERVAL = 3600
 
 KIND_DIMMER = "dimmer"  # variateur (ED-LI-07, MID 0x02)

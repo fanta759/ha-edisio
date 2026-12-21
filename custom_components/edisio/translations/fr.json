@@ -25,7 +25,8 @@
           "add_device": "Ajouter un appareil",
           "remove_device": "Supprimer des appareils",
           "settings": "Réglages",
-          "edit_buttons": "Modifier le nombre de boutons d'un interrupteur"
+          "edit_buttons": "Modifier le nombre de boutons d'un interrupteur",
+          "associate": "Associer un interrupteur à des lumières"
         }
       },
       "add_device": {
@@ -50,9 +51,9 @@
       },
       "settings": {
         "title": "Réglages",
-        "description": "Les modules n'envoient pas leur état seuls : il est relu à cet intervalle, et une seconde après chaque appui de bouton.",
+        "description": "Les modules n'envoient pas leur état seuls : il est relu à cet intervalle, et une seconde après chaque appui de bouton (lumières associées à l'interrupteur). 0 désactive l'interrogation périodique : la clé est alors seulement contrôlée toutes les 15 minutes sans activité. Un état changé autrement (minuterie, autre télécommande) n'est alors plus vu.",
         "data": {
-          "poll_interval": "Interrogation périodique (secondes)"
+          "poll_interval": "Interrogation périodique (secondes, 0 : désactivée)"
         }
       },
       "add_switch_buttons": {
@@ -74,11 +75,26 @@
         "data": {
           "buttons": "Nombre de boutons"
         }
+      },
+      "associate": {
+        "title": "Associer un interrupteur",
+        "description": "Après un appui sur un interrupteur, seules les lumières qui lui sont associées sont relues (toutes s'il n'a pas d'association).",
+        "data": {
+          "pid": "Interrupteur"
+        }
+      },
+      "associate_targets": {
+        "title": "{name}",
+        "description": "Lumières commandées par cet interrupteur (appairées avec lui). Aucune sélection : toutes les lumières sont relues après un appui.",
+        "data": {
+          "targets": "Lumières associées"
+        }
       }
     },
     "error": {
       "invalid_pid": "Identifiant invalide : 8 caractères hexadécimaux attendus.",
-      "already_configured": "Cet appareil est déjà configuré."
+      "already_configured": "Cet appareil est déjà configuré.",
+      "poll_too_short": "15 secondes au minimum, ou 0 pour désactiver."
     },
     "abort": {
       "no_devices": "Aucun appareil à supprimer.",
@@ -130,6 +146,11 @@
     "sensor": {
       "battery_voltage": {
         "name": "Tension de la pile (estimation)"
+      }
+    },
+    "binary_sensor": {
+      "dongle_problem": {
+        "name": "Clé USB"
       }
     }
   },
@@ -183,6 +204,12 @@
           "description": "Remplace, pendant le test seulement, le silence imposé après une réception avant d'émettre (valeur par défaut : 0,3 s)."
         }
       }
+    }
+  },
+  "issues": {
+    "dongle_frozen": {
+      "title": "La clé edisio ne répond plus",
+      "description": "La clé USB edisio ({port}) n'acquitte plus aucune trame alors que le port série reste ouvert : elle semble figée. Une relance automatique est tentée au plus une fois toutes les 30 minutes. Si l'alerte persiste, débranchez la clé quelques secondes puis rebranchez-la ; l'alerte disparaît dès que la clé répond."
     }
   }
 }

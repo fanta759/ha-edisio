@@ -92,7 +92,8 @@ class _Enum(enum.Enum):
 def install():
     if "homeassistant" in sys.modules:
         return
-    platform = enum.Enum("Platform", {"LIGHT": "light", "EVENT": "event", "SENSOR": "sensor"})
+    platform = enum.Enum("Platform", {"LIGHT": "light", "EVENT": "event", "SENSOR": "sensor",
+                                         "BINARY_SENSOR": "binary_sensor"})
     category = enum.Enum("EntityCategory", {"DIAGNOSTIC": "diagnostic"})
     volt = enum.Enum("UnitOfElectricPotential", {"VOLT": "V"})
     class _ConfigEntry:
@@ -118,6 +119,12 @@ def install():
             SelectSelectorMode=enum.Enum("SelectSelectorMode", "DROPDOWN LIST"),
             NumberSelector=_Config, NumberSelectorConfig=_Config,
             NumberSelectorMode=enum.Enum("NumberSelectorMode", "BOX SLIDER"))
+    issues = _module("homeassistant.helpers.issue_registry", created={},
+                     IssueSeverity=enum.Enum("IssueSeverity", {"ERROR": "error", "WARNING": "warning"}))
+    issues.async_create_issue = lambda hass, domain, issue_id, **kw: issues.created.__setitem__(
+        (domain, issue_id), kw)
+    issues.async_delete_issue = lambda hass, domain, issue_id: issues.created.pop((domain, issue_id), None)
+    helpers.issue_registry = issues
     helpers.device_registry = registry
     helpers.entity_registry = entity_registry
     helpers.config_validation = _module("homeassistant.helpers.config_validation",
@@ -128,6 +135,8 @@ def install():
             ColorMode=enum.Enum("ColorMode", {"BRIGHTNESS": "brightness", "ONOFF": "onoff"}))
     _module("homeassistant.components.event", EventEntity=_EventEntity,
             EventDeviceClass=enum.Enum("EventDeviceClass", {"BUTTON": "button"}))
+    _module("homeassistant.components.binary_sensor", BinarySensorEntity=_Entity,
+            BinarySensorDeviceClass=enum.Enum("BinarySensorDeviceClass", {"PROBLEM": "problem"}))
     _module("homeassistant.components.sensor", RestoreSensor=_RestoreSensor,
             SensorDeviceClass=enum.Enum("SensorDeviceClass", {"VOLTAGE": "voltage"}),
             SensorStateClass=enum.Enum("SensorStateClass", {"MEASUREMENT": "measurement"}))

@@ -1,7 +1,7 @@
 """Types d'appareils et décodage des statuts, d'après les captures réelles.
 
 * MID 0x01 : bouton. Un interrupteur a deux modes, vérifiés sur capture
-  (interrupteur à deux boutons, canaux 7 et 8) :
+  (canaux 7 et 8 d'un interrupteur ; les canaux 7 et 8 existent à partir de 3 boutons) :
     - mode TOGGLE : appui court = TOGGLE (0x03) ; appui long = trames répétées
       DIM_A (0x07) ;
     - mode on/off : appui court = ON (0x01) ou OFF (0x02) suivi d'une trame

@@ -28,9 +28,9 @@ from .switches import (
     mode2_role,
     smallest_layout_containing,
 )
-from .transport import open_serial
+from .transport import open_serial, pulse_control_lines
 
-__version__ = "0.1.8"
+__version__ = "0.1.9"
 
 __all__ = [
     "MODE2_OFF_CHANNELS",
@@ -60,5 +60,6 @@ __all__ = [
     "mode2_role",
     "normalize_pid",
     "open_serial",
+    "pulse_control_lines",
     "smallest_layout_containing",
 ]

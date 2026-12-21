@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 
 import voluptuous as vol
@@ -14,6 +15,7 @@ from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError, Se
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 
 from .const import (
     CONF_DEVICES,
@@ -31,8 +33,11 @@ from .selftest import MODES, async_run_test
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.LIGHT, Platform.EVENT, Platform.SENSOR]
+PLATFORMS = [Platform.LIGHT, Platform.EVENT, Platform.SENSOR, Platform.BINARY_SENSOR]
 CONNECT_TIMEOUT = 10  # secondes
+# Clé figée : relance automatique (rechargement + impulsion DTR/RTS) au plus une fois par période
+RECOVERY_MIN_INTERVAL = 1800  # secondes
+ISSUE_DONGLE_FROZEN = "dongle_frozen"
 
 
 @dataclass
@@ -110,7 +115,7 @@ def options_signature(options) -> tuple:
     n'en font pas partie, le nombre de boutons choisi si."""
     devices = tuple(
         sorted(
-            (d["pid"], d["name"], d["kind"], d.get("buttons", 0))
+            (d["pid"], d["name"], d["kind"], d.get("buttons", 0), tuple(d.get("targets", [])))
             for d in options.get(CONF_DEVICES, [])
         )
     )
@@ -119,8 +124,15 @@ def options_signature(options) -> tuple:
 
 async def async_setup_entry(hass: HomeAssistant, entry: EdisioConfigEntry) -> bool:
     port = entry.data[CONF_PORT]
+    recovery = _recovery_data(hass)
+    pulse = entry.entry_id in recovery["pulse"]
+    recovery["pulse"].discard(entry.entry_id)
+    if pulse:
+        _LOGGER.warning("relance de la clé edisio : réouverture du port avec impulsion DTR/RTS")
     try:
-        reader, writer = await asyncio.wait_for(open_serial(port), CONNECT_TIMEOUT)
+        reader, writer = await asyncio.wait_for(
+            open_serial(port, pulse_lines=pulse), CONNECT_TIMEOUT
+        )
     except (OSError, TimeoutError, ImportError) as err:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
@@ -138,6 +150,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EdisioConfigEntry) -> bo
     )
     # Liaison perdue (clé débranchée) : recharger l'entrée, Home Assistant réessaiera.
     hub.on_connection_lost = lambda: hass.config_entries.async_schedule_reload(entry.entry_id)
+    hub.add_dongle_listener(lambda ok: _dongle_state_changed(hass, entry, ok))
     hub.add_channel_listener(
         lambda pid, channel: _persist_channel(hass, entry, pid, channel)
     )
@@ -213,6 +226,40 @@ def _register_devices(
         owned = {ident[1] for ident in device_entry.identifiers if ident[0] == DOMAIN}
         if owned and not owned & keep:
             registry.async_remove_device(device_entry.id)
+
+
+def _recovery_data(hass: HomeAssistant) -> dict:
+    data = hass.data.setdefault(DOMAIN, {})
+    return data.setdefault("recovery", {"last": {}, "pulse": set()})
+
+
+@callback
+def _dongle_state_changed(hass: HomeAssistant, entry: EdisioConfigEntry, ok: bool) -> None:
+    """Clé figée : alerte dans Réparations et, au plus une fois par période, relance."""
+    issue_id = f"{ISSUE_DONGLE_FROZEN}_{entry.entry_id}"
+    if ok:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=ISSUE_DONGLE_FROZEN,
+        translation_placeholders={"port": entry.data[CONF_PORT]},
+    )
+    recovery = _recovery_data(hass)
+    now = time.monotonic()
+    last = recovery["last"].get(entry.entry_id)
+    if last is not None and now - last < RECOVERY_MIN_INTERVAL:
+        _LOGGER.warning(
+            "clé edisio toujours figée après une relance : débranchez-la puis rebranchez-la"
+        )
+        return
+    recovery["last"][entry.entry_id] = now
+    recovery["pulse"].add(entry.entry_id)
+    hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
 @callback

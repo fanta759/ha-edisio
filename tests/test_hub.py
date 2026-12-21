@@ -12,7 +12,8 @@ from sim import ACK, DIMMER, ON_OFF, SWITCH, FakeClock, FakeDongle, SimModule, w
 
 
 class HubTests(unittest.IsolatedAsyncioTestCase):
-    async def make(self, modules=None, *, hub_clock=None, client_clock=None, poll_interval=1000, **hub_kwargs):
+    async def make(self, modules=None, *, hub_clock=None, client_clock=None, poll_interval=1000,
+                   switch_targets=(), **hub_kwargs):
         modules = modules if modules is not None else [
             SimModule(DIMMER, KIND_DIMMER, on=False, step=32),
             SimModule(ON_OFF, KIND_ON_OFF, on=False),
@@ -26,7 +27,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         await self.client.start()
         devices = [DeviceConfig(DIMMER, "Salon", KIND_DIMMER),
                    DeviceConfig(ON_OFF, "Couloir", KIND_ON_OFF),
-                   DeviceConfig(SWITCH, "Interrupteur", KIND_SWITCH)]
+                   DeviceConfig(SWITCH, "Interrupteur", KIND_SWITCH, targets=tuple(switch_targets))]
         options = dict(poll_interval=poll_interval, refresh_delay=0.05, button_refresh_delay=0.05,
                        hold_refresh_delay=0.05)
         options.update(hub_kwargs)
@@ -43,6 +44,10 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     async def settle(self):
         await wait_until(lambda: all(s.available for s in self.hub.states.values()))
+        # L'état est appliqué dès la réception, avant la fin de l'interrogation initiale :
+        # attendre qu'elle se termine pour qu'elle ne se mêle pas au test.
+        async with self.hub._refresh_lock:
+            pass
 
     def feed(self, *frames, copies=3):
         for frame in frames:
@@ -188,6 +193,87 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.feed(Frame(SWITCH, 7, 1, 30, 1, 0, 0x03))
         await wait_until(lambda: hub.states[DIMMER].is_on)
         self.assertEqual(events, [(SWITCH, 7, "toggle", {"action": "toggle"})])
+
+    async def test_press_refreshes_only_the_linked_lights(self):
+        hub = await self.make(switch_targets=[ON_OFF])
+        await self.settle()
+        before = len(self.dongle.commands(0x20, DIMMER))
+        self.modules[ON_OFF].on = True
+        self.feed(Frame(SWITCH, 7, 1, 30, 1, 0, 0x03))
+        await wait_until(lambda: hub.states[ON_OFF].is_on)
+        await asyncio.sleep(0.1)
+        self.assertEqual(len(self.dongle.commands(0x20, DIMMER)), before)  # pas relu
+
+    async def test_press_without_link_refreshes_every_light(self):
+        hub = await self.make()
+        await self.settle()
+        before = len(self.dongle.commands(0x20))
+        self.feed(Frame(SWITCH, 7, 1, 30, 1, 0, 0x03))
+        await wait_until(lambda: len(self.dongle.commands(0x20)) == before + 2)
+
+    # --- clé figée et interrogation -----------------------------------------
+
+    async def test_frozen_dongle_is_detected_then_recovers(self):
+        hub = await self.make()
+        await self.settle()
+        states = []
+        hub.add_dongle_listener(states.append)
+        self.assertTrue(hub.dongle_ok)
+        self.dongle.ack = False
+        await hub.async_refresh(DIMMER)
+        await hub.async_refresh(ON_OFF)
+        self.assertTrue(hub.dongle_ok)  # deux échecs : pas encore figée
+        await hub.async_refresh(DIMMER)
+        self.assertFalse(hub.dongle_ok)
+        self.assertFalse(any(s.available for s in hub.states.values()))
+        self.dongle.ack = True
+        await hub.async_refresh(DIMMER)
+        self.assertTrue(hub.dongle_ok)
+        self.assertEqual(states, [False, True])
+
+    async def test_a_silent_module_does_not_mean_a_frozen_dongle(self):
+        hub = await self.make()
+        await self.settle()
+        self.dongle.silent.add(DIMMER)  # ACK du dongle, mais le module ne répond pas
+        for _ in range(4):
+            await hub.async_refresh(DIMMER)
+        self.assertTrue(hub.dongle_ok)
+
+    async def test_failed_command_counts_towards_a_frozen_dongle(self):
+        hub = await self.make(frozen_after=1)
+        await self.settle()
+        self.dongle.ack = False
+        with self.assertRaises(EdisioError):
+            await hub.async_turn_off(ON_OFF)
+        self.assertFalse(hub.dongle_ok)
+
+    async def test_disabled_polling_only_checks_the_dongle_when_idle(self):
+        clock = FakeClock()
+        hub = await self.make(hub_clock=clock, poll_interval=0, watchdog_interval=1000,
+                              watchdog_tick=0.1)
+        await self.settle()
+        queries = len(self.dongle.commands(0x20))
+        await asyncio.sleep(1.2)  # le contrôle n'est pas encore dû
+        self.assertEqual(len(self.dongle.commands(0x20)), queries)
+        clock.now += 1000
+        await wait_until(lambda: len(self.dongle.commands(0x20)) == queries + 1, timeout=2.5)
+        await asyncio.sleep(0.1)
+        self.assertEqual(len(self.dongle.commands(0x20)), queries + 1)  # une seule lumière lue
+
+    async def test_poll_loop_survives_unexpected_errors(self):
+        hub = await self.make(poll_interval=0.05)
+        await self.settle()
+        calls = []
+        original = hub.async_refresh_all
+
+        async def flaky():
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("imprévu")
+            await original()
+
+        hub.async_refresh_all = flaky
+        await wait_until(lambda: len(calls) >= 2)
 
     async def test_on_off_mode_ignores_shutter_frames(self):
         hub = await self.make()

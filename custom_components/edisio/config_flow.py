@@ -22,10 +22,12 @@ from .const import (
     CONF_POLL_INTERVAL,
     CONF_PORT,
     CONF_REMOVE,
+    CONF_TARGETS,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
     KIND_DIMMER,
     KIND_SWITCH,
+    LIGHT_KINDS,
     MAX_POLL_INTERVAL,
     MIN_POLL_INTERVAL,
 )
@@ -150,6 +152,16 @@ class EdisioOptionsFlow(OptionsFlow):
     def _switches(self) -> list[dict]:
         return [d for d in self._devices() if d["kind"] == KIND_SWITCH]
 
+    def _lights(self) -> list[dict]:
+        return [d for d in self._devices() if d["kind"] in LIGHT_KINDS]
+
+    @staticmethod
+    def _device_options(devices: list[dict]) -> list:
+        return [
+            selector.SelectOptionDict(value=d["pid"], label=f"{d['name']} ({d['pid']})")
+            for d in devices
+        ]
+
     @staticmethod
     def _buttons_selector() -> selector.SelectSelector:
         return selector.SelectSelector(
@@ -164,6 +176,8 @@ class EdisioOptionsFlow(OptionsFlow):
         menu = ["add_device"]
         if self._switches():
             menu.append("edit_buttons")
+            if self._lights():
+                menu.append("associate")
         menu += ["remove_device", "settings"]
         return self.async_show_menu(step_id="init", menu_options=menu)
 
@@ -314,6 +328,64 @@ class EdisioOptionsFlow(OptionsFlow):
             description_placeholders={"name": current["name"], "pid": current["pid"]},
         )
 
+    # --- association interrupteur → lumières -------------------------------
+
+    async def async_step_associate(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choix de l'interrupteur dont on indique les lumières commandées."""
+        switches = self._switches()
+        if not switches:
+            return self.async_abort(reason="no_switches")
+        if user_input is not None:
+            self._pid = user_input[CONF_PID]
+            return await self.async_step_associate_targets()
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PID): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=self._device_options(switches),
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(step_id="associate", data_schema=schema)
+
+    async def async_step_associate_targets(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Lumières relues après un appui sur cet interrupteur (aucune : toutes)."""
+        devices = self._devices()
+        current = next(
+            (d for d in devices if d["pid"] == self._pid and d["kind"] == KIND_SWITCH), None
+        )
+        if current is None:
+            return self.async_abort(reason="no_switches")
+        lights = self._lights()
+        if user_input is not None:
+            known = {d["pid"] for d in lights}
+            current[CONF_TARGETS] = [pid for pid in user_input.get(CONF_TARGETS, []) if pid in known]
+            return self._save(**{CONF_DEVICES: devices})
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_TARGETS, default=list(current.get(CONF_TARGETS, []))): (
+                    selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=self._device_options(lights),
+                            multiple=True,
+                            mode=selector.SelectSelectorMode.LIST,
+                        )
+                    )
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="associate_targets",
+            data_schema=schema,
+            description_placeholders={"name": current["name"], "pid": current["pid"]},
+        )
+
     # --- suppression ------------------------------------------------------
 
     async def async_step_remove_device(
@@ -324,7 +396,11 @@ class EdisioOptionsFlow(OptionsFlow):
             return self.async_abort(reason="no_devices")
         if user_input is not None:
             removed = set(user_input[CONF_REMOVE])
-            return self._save(**{CONF_DEVICES: [d for d in devices if d["pid"] not in removed]})
+            kept = [d for d in devices if d["pid"] not in removed]
+            for device in kept:  # une lumière supprimée sort aussi des associations
+                if device.get(CONF_TARGETS):
+                    device[CONF_TARGETS] = [p for p in device[CONF_TARGETS] if p not in removed]
+            return self._save(**{CONF_DEVICES: kept})
         schema = vol.Schema(
             {
                 vol.Required(CONF_REMOVE): selector.SelectSelector(
@@ -344,14 +420,19 @@ class EdisioOptionsFlow(OptionsFlow):
     # --- réglages ---------------------------------------------------------
 
     async def async_step_settings(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self._save(**{CONF_POLL_INTERVAL: int(user_input[CONF_POLL_INTERVAL])})
+            interval = int(user_input[CONF_POLL_INTERVAL])
+            if 0 < interval < MIN_POLL_INTERVAL:
+                errors[CONF_POLL_INTERVAL] = "poll_too_short"
+            else:
+                return self._save(**{CONF_POLL_INTERVAL: interval})
         current = self.config_entry.options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)
         schema = vol.Schema(
             {
                 vol.Required(CONF_POLL_INTERVAL, default=current): selector.NumberSelector(
                     selector.NumberSelectorConfig(
-                        min=MIN_POLL_INTERVAL,
+                        min=0,
                         max=MAX_POLL_INTERVAL,
                         step=1,
                         unit_of_measurement="s",
@@ -360,4 +441,4 @@ class EdisioOptionsFlow(OptionsFlow):
                 )
             }
         )
-        return self.async_show_form(step_id="settings", data_schema=schema)
+        return self.async_show_form(step_id="settings", data_schema=schema, errors=errors)

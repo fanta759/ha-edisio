@@ -81,6 +81,29 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
             await client.turn_on("AB000002")
         self.assertEqual(len(link.written), 3)
 
+    async def test_silent_sends_count_until_an_ack(self):
+        acking = {"on": False}
+        client, link, _ = await self.make(lambda d, n: ACK_BYTES if acking["on"] else None, retries=1)
+        for expected in (1, 2):
+            with self.assertRaises(NoAckError):
+                await client.turn_on("AB000002")
+            self.assertEqual(client.silent_sends, expected)
+        acking["on"] = True
+        await client.turn_on("AB000002")
+        self.assertEqual(client.silent_sends, 0)
+
+    async def test_write_error_means_connection_closed(self):
+        client, link, _ = await self.make()
+
+        def broken(data):
+            raise OSError("device reports readiness to read but returned no data")
+
+        link.write = broken
+        with self.assertRaises(ConnectionClosedError):
+            await client.turn_on("AB000002")
+        self.assertTrue(client.is_closed)
+        self.assertEqual(client.silent_sends, 0)  # une clé débranchée n'est pas une clé figée
+
     async def test_commands_emit_verified_frames(self):
         client, link, _ = await self.make(lambda d, n: ACK_BYTES)
         await client.turn_on("AB000002")

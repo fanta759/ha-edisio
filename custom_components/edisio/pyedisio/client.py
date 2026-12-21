@@ -118,6 +118,7 @@ class EdisioClient:
         self._holds: dict[tuple, asyncio.TimerHandle] = {}
         self._task: asyncio.Task | None = None
         self._closed = False
+        self._silent_sends = 0  # envois consécutifs restés sans ACK après tous les essais
 
     # --- cycle de vie -----------------------------------------------------
 
@@ -161,6 +162,15 @@ class EdisioClient:
         """Vrai quand la liaison série est fermée ou perdue."""
         return self._closed
 
+    @property
+    def silent_sends(self) -> int:
+        """Nombre d'envois consécutifs restés sans ACK malgré les renvois (0 dès qu'un ACK arrive).
+
+        Une valeur qui grimpe signale une clé figée : elle n'acquitte plus rien, alors que le port
+        série reste ouvert (observé sur le matériel ; seul un débranchement la relance).
+        """
+        return self._silent_sends
+
     # --- écouteurs --------------------------------------------------------
 
     def add_listener(self, callback: Listener) -> Callable[[], None]:
@@ -186,10 +196,18 @@ class EdisioClient:
         async with self._tx_lock:
             await self._wait_quiet()
             for attempt in range(1, attempts + 1):
+                if self._closed:
+                    raise ConnectionClosedError("liaison série fermée")
                 self._ack.clear()
                 started = self._last_tx = time.monotonic()
-                self._writer.write(frame.to_bytes())
-                await self._writer.drain()
+                try:
+                    self._writer.write(frame.to_bytes())
+                    await self._writer.drain()
+                except (asyncio.CancelledError, KeyboardInterrupt):
+                    raise
+                except Exception as err:  # SerialException, OSError… : clé débranchée
+                    self._closed = True
+                    raise ConnectionClosedError(f"écriture impossible : {err}") from err
                 try:
                     await asyncio.wait_for(self._ack.wait(), self._ack_timeout)
                 except asyncio.TimeoutError:
@@ -199,7 +217,11 @@ class EdisioClient:
                     "ACK en %.0f ms (essai %d/%d) : %s",
                     (time.monotonic() - started) * 1000, attempt, attempts, frame,
                 )
+                self._silent_sends = 0
                 return attempt
+        if self._closed:
+            raise ConnectionClosedError("liaison série fermée")
+        self._silent_sends += 1
         raise NoAckError(f"pas d'ACK après {attempts} essai(s) : {frame}")
 
     async def _wait_quiet(self) -> None:
@@ -214,9 +236,9 @@ class EdisioClient:
     async def turn_on(self, pid: str, *, channel: int = 1) -> int:
         """Envoie ON.
 
-        Attention, sur un variateur : depuis l'état éteint, ON rétablit le dernier
-        niveau, mais s'il est déjà allumé, un nouvel ON passe la luminosité à 100 %.
-        Ne pas envoyer ON à un variateur allumé ; utiliser set_level ou set_brightness.
+        Attention, sur un variateur, ON peut passer la luminosité à 100 % : constaté sur un
+        variateur déjà allumé, et le 21/12/2026 aussi depuis l'état éteint (niveau mémorisé 23 %).
+        Pour allumer un variateur à un niveau donné, utiliser set_level ou set_brightness.
         """
         return await self.send_frame(command_frame(pid, Command.ON, channel=channel))
 

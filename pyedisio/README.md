@@ -50,9 +50,9 @@ répond pas à l'interrogation), `ConnectionClosedError`.
 | Copies radio | chaque trame arrive en 2 à 4 exemplaires en moins de 100 ms → doublons éliminés (fenêtre 150 ms, RC ignoré) |
 | Commandes | ON `01`, OFF `02`, DIM `04` + niveau (0-100), adressées à l'ID du module (TOGGLE `03` : effet non établi, voir plus bas) |
 | Interrogation | QUERY_STATUS `20` → REPORT_STATUS `21` environ 0,4 s plus tard |
-| ED-LI-07 (MID 02) | statut = état (`00` éteint, `02` allumé) + niveau mémorisé 0-100, restauré à l'allumage |
+| ED-LI-07 (MID 02) | statut = état (`00` éteint, `02` allumé) + niveau mémorisé 0-100 ; un ON peut passer à 100 % (vu le 21/12/2026 depuis l'état éteint), utiliser DIM |
 | ED-LI-02 (MID 06) | statut = 1 octet (`00` éteint, `01` allumé) |
-| Boutons (MID 01), mode TOGGLE | appui court = TOGGLE sur le canal du bouton (canaux 7 et 8 sur un interrupteur à deux boutons) ; appui long = trames DIM_A (`07`) répétées |
+| Boutons (MID 01), mode TOGGLE | appui court = TOGGLE sur le canal du bouton (canaux 7 et 8 testés sur un interrupteur à au moins 3 boutons) ; appui long = trames DIM_A (`07`) répétées |
 | Boutons, mode on/off | bouton OFF = `02` puis `0A`, bouton ON = `01` puis `09` (`09`/`0A` pilotent un volet roulant, d'après l'utilisateur) ; appui long = `06` (OFF) ou `05` (ON) répétées |
 | Appui long | une trame toutes les ~208 ms (jusqu'à 240 ms), aucune trame au relâchement → début et fin (`ButtonHold`) déduits d'un silence de 0,6 s |
 | Batterie des boutons | `BL` vaut 28-30 sur la 1re trame, 24-26 sur les suivantes (charge) : dixièmes de volt, à confirmer ; utiliser `battery_is_reliable` |

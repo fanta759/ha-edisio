@@ -2,8 +2,10 @@
 
 Le hub possède le client pyedisio et tient à jour l'état des lumières :
 
-* interrogation périodique, puis une seconde environ après chaque appui de bouton
-  (les modules n'émettent rien seuls quand un interrupteur appairé les commande) ;
+* interrogation périodique (désactivable), puis une seconde environ après chaque appui de
+  bouton (les modules n'émettent rien seuls quand un interrupteur appairé les commande) : seules
+  les lumières associées à l'interrupteur sont relues, toutes s'il n'a pas d'association ;
+* détection d'une clé figée (elle n'acquitte plus rien alors que le port reste ouvert) ;
 * état optimiste après une commande, vérifié par une interrogation ;
 * un variateur déjà allumé ne reçoit jamais ON (il passerait à 100 %) ;
 * registre des appareils « entendus » (appui sur R, bouton) pour l'ajout guidé ;
@@ -62,6 +64,7 @@ class DeviceConfig:
     kind: str
     channels: tuple[int, ...] = ()  # canaux des boutons (interrupteurs seulement)
     buttons: int = 0  # nombre de boutons utilisables, 1 à 5 (interrupteurs seulement)
+    targets: tuple[str, ...] = ()  # lumières commandées par l'interrupteur (relues après un appui)
 
     @classmethod
     def from_dict(cls, data: dict) -> "DeviceConfig":
@@ -71,6 +74,7 @@ class DeviceConfig:
             kind=data["kind"],
             channels=tuple(sorted(int(c) for c in data.get("channels", []))),
             buttons=int(data.get("buttons", 0)),
+            targets=tuple(normalize_pid(t) for t in data.get("targets", [])),
         )
 
     def as_dict(self) -> dict:
@@ -80,6 +84,7 @@ class DeviceConfig:
             "kind": self.kind,
             "channels": list(self.channels),
             "buttons": self.buttons,
+            "targets": list(self.targets),
         }
 
 
@@ -126,8 +131,17 @@ class EdisioHub:
         unavailable_after: int = 3,
         stale_after: float = 2.0,
         command_retries: int = 2,
+        frozen_after: int = 3,
+        watchdog_interval: float = 900.0,
+        watchdog_tick: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        """
+        poll_interval     : interrogation périodique de toutes les lumières (0 : désactivée) ;
+        frozen_after      : envois consécutifs sans ACK (renvois compris) qui signalent une clé figée ;
+        watchdog_interval : sans interrogation périodique, contrôle de la clé (une interrogation)
+                            quand rien n'a été émis depuis ce délai.
+        """
         self.client = client
         self.devices: dict[str, DeviceConfig] = {d.pid: d for d in devices}
         self.states: dict[str, LightState] = {
@@ -136,6 +150,9 @@ class EdisioHub:
         self.heard: dict[str, HeardDevice] = {}
         self.battery_raw: dict[str, int] = {}
         self.on_connection_lost: Callable[[], None] | None = None
+        # Clé : None tant qu'aucun échange n'a eu lieu, True si elle acquitte, False si figée
+        self.dongle_ok: bool | None = None
+        self._dongle_listeners: list[Callable[[bool], None]] = []
 
         self._poll_interval = poll_interval
         self._refresh_delay = refresh_delay
@@ -144,6 +161,11 @@ class EdisioHub:
         self._unavailable_after = unavailable_after
         self._stale_after = stale_after
         self._command_retries = command_retries
+        self._frozen_after = frozen_after
+        self._watchdog_interval = watchdog_interval
+        self._watchdog_tick = watchdog_tick
+        self._last_exchange = clock()
+        self._pending_refresh: set[str] = set()
         self._expected: dict[str, _Expectation] = {}
         self._clock = clock
 
@@ -204,6 +226,11 @@ class EdisioHub:
         self._channel_listeners.append(callback)
         return lambda: self._channel_listeners.remove(callback)
 
+    def add_dongle_listener(self, callback: Callable[[bool], None]) -> Callable[[], None]:
+        """Appelé avec False quand la clé est jugée figée, puis True quand elle répond à nouveau."""
+        self._dongle_listeners.append(callback)
+        return lambda: self._dongle_listeners.remove(callback)
+
     def add_battery_listener(self, pid: str, callback: Callable[[int], None]) -> Callable[[], None]:
         self._battery_listeners.setdefault(pid, []).append(callback)
         return lambda: self._battery_listeners.get(pid, []).remove(callback)
@@ -256,7 +283,10 @@ class EdisioHub:
             self._restore(pid, previous)
             if isinstance(err, ConnectionClosedError):
                 self._connection_lost()
+            else:
+                self._check_dongle()
             raise
+        self._check_dongle()
         _LOGGER.debug("%s : %s envoyé (ACK à l'essai %d)", device.name, action, attempts)
         self._expect(pid, expectation)
 
@@ -270,7 +300,10 @@ class EdisioHub:
             self._restore(pid, previous)
             if isinstance(err, ConnectionClosedError):
                 self._connection_lost()
+            else:
+                self._check_dongle()
             raise
+        self._check_dongle()
         _LOGGER.debug("%s : OFF envoyé (ACK à l'essai %d)", self.devices[pid].name, attempts)
         self._expect(pid, _Expectation(False, None, self._command_retries))
 
@@ -324,6 +357,7 @@ class EdisioHub:
             return
         except EdisioError as err:
             _LOGGER.debug("%s : renvoi impossible : %s", name, err)
+        self._check_dongle()
         self._schedule(("verify", pid), self._refresh_delay, lambda: self._verify(pid))
 
     async def _resend(self, pid: str, expectation: _Expectation) -> None:
@@ -348,6 +382,7 @@ class EdisioHub:
             self._connection_lost()
             return False
         except EdisioError as err:
+            self._check_dongle()
             state.failures += 1
             _LOGGER.debug("pas d'état pour %s (%s) : %s", device.name, pid, err)
             if state.failures >= self._unavailable_after and state.available:
@@ -355,13 +390,47 @@ class EdisioHub:
                 self._notify_light(pid)
             return False
         _LOGGER.debug("%s : état lu %s", device.name, status)
+        self._check_dongle()
         self._apply_status(status)
         return True
 
     async def async_refresh_all(self) -> None:
+        await self.async_refresh_many(list(self.states))
+
+    async def async_refresh_many(self, pids) -> None:
         async with self._refresh_lock:
-            for pid in list(self.states):
-                await self.async_refresh(pid)
+            for pid in pids:
+                if pid in self.states:
+                    await self.async_refresh(pid)
+
+    # --- état de la clé ---------------------------------------------------
+
+    def _check_dongle(self) -> None:
+        """Après un échange : la clé est-elle figée (plus aucun ACK) ou de nouveau active ?"""
+        self._last_exchange = self._clock()
+        silent = self.client.silent_sends
+        if silent == 0:
+            self._set_dongle_ok(True)
+        elif silent >= self._frozen_after:
+            self._set_dongle_ok(False)
+
+    def _set_dongle_ok(self, ok: bool) -> None:
+        if self.dongle_ok is ok:
+            return
+        self.dongle_ok = ok
+        if ok:
+            _LOGGER.info("la clé edisio répond")
+        else:
+            _LOGGER.warning(
+                "la clé edisio ne répond plus : %d envois de suite sans accusé de réception, "
+                "port série toujours ouvert (clé figée ?)", self.client.silent_sends,
+            )
+            for pid, state in self.states.items():
+                if state.available:
+                    state.available = False
+                    self._notify_light(pid)
+        for callback in list(self._dongle_listeners):
+            self._safe_call(callback, ok)
 
     async def _ensure_fresh(self, pid: str) -> None:
         if self._clock() - self.states[pid].updated > self._stale_after:
@@ -450,7 +519,7 @@ class EdisioHub:
         event_type = _PRESS_EVENT_TYPES.get(event.action)
         if event_type is not None:
             self._emit_button(event.pid, event.channel, event_type, event.action.value)
-            self._schedule_refresh_all(self._button_refresh_delay)
+            self._schedule_refresh_for(device, self._button_refresh_delay)
 
     def _on_hold(self, hold: ButtonHold) -> None:
         self._note_heard(hold.pid, DeviceKind.BUTTON, hold.channel)
@@ -463,7 +532,7 @@ class EdisioHub:
             hold.pid, hold.channel, EVENT_HOLD_START if started else EVENT_HOLD_END, hold.action.value
         )
         if not started:
-            self._schedule_refresh_all(self._hold_refresh_delay)
+            self._schedule_refresh_for(device, self._hold_refresh_delay)
 
     def _ensure_channel(self, device: DeviceConfig, channel: int) -> None:
         if channel in device.channels:
@@ -502,19 +571,51 @@ class EdisioHub:
 
         self._timers[key] = asyncio.get_running_loop().call_later(delay, fire)
 
-    def _schedule_refresh_all(self, delay: float) -> None:
-        if self.states:
-            self._schedule("refresh_all", delay, self.async_refresh_all)
+    def _schedule_refresh_for(self, switch: DeviceConfig, delay: float) -> None:
+        """Relit les lumières associées à l'interrupteur, ou toutes s'il n'en a pas."""
+        targets = [pid for pid in switch.targets if pid in self.states] or list(self.states)
+        if not targets:
+            return
+        self._pending_refresh.update(targets)
+
+        async def refresh() -> None:
+            pids = [pid for pid in self.states if pid in self._pending_refresh]
+            self._pending_refresh.clear()
+            await self.async_refresh_many(pids)
+
+        self._schedule("refresh", delay, refresh)
 
     async def _poll_loop(self) -> None:
-        try:
-            await self.async_refresh_all()
-            while True:
+        """Lecture initiale, puis interrogation périodique ou, si elle est désactivée, simple
+        contrôle de la clé quand rien n'a été émis depuis `watchdog_interval`."""
+        await self._guarded(self.async_refresh_all)
+        while True:
+            if self._poll_interval > 0:
                 await asyncio.sleep(self._poll_interval)
-                if self.client.is_closed:
-                    self._connection_lost()
-                    return
-                await self.async_refresh_all()
+            else:
+                remaining = self._last_exchange + self._watchdog_interval - self._clock()
+                await asyncio.sleep(min(max(remaining, 0.0), self._watchdog_tick) or self._watchdog_tick)
+            if self.client.is_closed:
+                self._connection_lost()
+                return
+            if self._poll_interval > 0:
+                await self._guarded(self.async_refresh_all)
+            elif self._clock() - self._last_exchange >= self._watchdog_interval:
+                await self._guarded(self._watchdog)
+
+    async def _watchdog(self) -> None:
+        """Une interrogation suffit à vérifier que la clé acquitte encore."""
+        pids = list(self.states)
+        if not pids:
+            self._last_exchange = self._clock()
+            return
+        await self.async_refresh_many(pids[:1] if self.dongle_ok is not False else pids)
+
+    @staticmethod
+    async def _guarded(func) -> None:
+        """Une erreur imprévue ne doit pas arrêter la boucle d'interrogation."""
+        try:
+            await func()
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001

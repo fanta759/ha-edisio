@@ -25,7 +25,8 @@
           "add_device": "Add a device",
           "remove_device": "Remove devices",
           "settings": "Settings",
-          "edit_buttons": "Change the number of buttons of a switch"
+          "edit_buttons": "Change the number of buttons of a switch",
+          "associate": "Link a switch to lights"
         }
       },
       "add_device": {
@@ -50,9 +51,9 @@
       },
       "settings": {
         "title": "Settings",
-        "description": "Modules do not report their state on their own: it is read again at this interval, and one second after every button press.",
+        "description": "Modules do not report their state on their own: it is read at this interval, and one second after each button press (lights linked to the switch). 0 disables periodic polling: the dongle is then only checked every 15 minutes without activity. A state changed otherwise (timer, another remote) is then no longer seen.",
         "data": {
-          "poll_interval": "Polling interval (seconds)"
+          "poll_interval": "Periodic polling (seconds, 0: disabled)"
         }
       },
       "add_switch_buttons": {
@@ -74,11 +75,26 @@
         "data": {
           "buttons": "Number of buttons"
         }
+      },
+      "associate": {
+        "title": "Link a switch",
+        "description": "After a switch press, only the lights linked to it are read back (all of them if it has no link).",
+        "data": {
+          "pid": "Switch"
+        }
+      },
+      "associate_targets": {
+        "title": "{name}",
+        "description": "Lights controlled by this switch (paired with it). No selection: every light is read back after a press.",
+        "data": {
+          "targets": "Linked lights"
+        }
       }
     },
     "error": {
       "invalid_pid": "Invalid identifier: 8 hexadecimal characters expected.",
-      "already_configured": "This device is already configured."
+      "already_configured": "This device is already configured.",
+      "poll_too_short": "At least 15 seconds, or 0 to disable."
     },
     "abort": {
       "no_devices": "No device to remove.",
@@ -130,6 +146,11 @@
     "sensor": {
       "battery_voltage": {
         "name": "Battery voltage (estimate)"
+      }
+    },
+    "binary_sensor": {
+      "dongle_problem": {
+        "name": "USB dongle"
       }
     }
   },
@@ -183,6 +204,12 @@
           "description": "Overrides, during the test only, the silence imposed after a reception before transmitting (default 0.3 s)."
         }
       }
+    }
+  },
+  "issues": {
+    "dongle_frozen": {
+      "title": "The edisio dongle no longer responds",
+      "description": "The edisio USB dongle ({port}) no longer acknowledges any frame although the serial port is still open: it seems frozen. An automatic restart is attempted at most once every 30 minutes. If this persists, unplug the dongle for a few seconds and plug it back in; this alert disappears as soon as the dongle responds."
     }
   }
 }

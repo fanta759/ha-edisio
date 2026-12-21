@@ -57,15 +57,22 @@ ou `null`).
 ## Comportement
 
 * **État des lumières** : les modules n'émettent rien seuls. L'état est relu toutes les
-  60 s (réglable), environ 1 s après chaque appui de bouton, et 1 s après chaque commande.
+  60 s (réglable, *Configurer → Réglages*), environ 1 s après chaque appui de bouton, et 1 s
+  après chaque commande.
+* **Associer un interrupteur à ses lumières** (*Configurer → Associer un interrupteur à des
+  lumières*) : après un appui, seules les lumières associées sont relues (toutes sans
+  association). Cela réduit le trafic radio. Avec des associations, on peut **désactiver
+  l'interrogation périodique** (valeur 0) : la clé est alors seulement contrôlée par une
+  interrogation après 15 min sans échange. Limite : un état changé autrement (minuterie du
+  module, télécommande non configurée) n'est alors plus vu.
 * **Commandes vérifiées** : l'intégration relit l'état 1 s après chaque commande ; si le module ne
   l'a pas appliquée (allumage, extinction ou pas de luminosité différent), elle la renvoie, 2 fois au
   plus, puis affiche l'état réellement lu. Une trame n'est émise que 0,3 s après la dernière réception :
   des commandes émises juste après une réponse du module semblent parfois perdues (hypothèse).
   Limite : un changement fait à l'interrupteur dans la seconde qui suit une commande peut être
   écrasé par ce renvoi.
-* **Variateur** : l'intégration n'envoie jamais ON à un variateur (un ON sur un variateur déjà
-  allumé le fait passer à 100 %). Elle l'allume par une commande de niveau, au dernier niveau
+* **Variateur** : l'intégration n'envoie jamais ON à un variateur (un ON le fait passer à 100 % :
+  constaté sur un variateur allumé, et le 21/12/2026 aussi depuis l'état éteint). Elle l'allume par une commande de niveau, au dernier niveau
   connu (mémorisé par le module) ou à la luminosité demandée : c'est plus rapide (aucune
   interrogation préalable) et sans risque de saut à 100 %. Si le niveau mémorisé est inconnu, elle
   vérifie l'état avant d'envoyer ON. Les 65 niveaux réels du module sont respectés (luminosité
@@ -80,6 +87,13 @@ ou `null`).
   paramètres des modules (minuterie, meshing, coupure du mode variateur) ne sont pas accessibles.
 * **Liaison perdue** (clé débranchée) : les lumières passent « indisponibles » et l'intégration
   se recharge toute seule.
+* **Clé figée** : certaines clés cessent de répondre au bout d'un moment (plus aucun accusé de
+  réception, port série toujours ouvert ; seul un débranchement les relance). Après 3 envois de
+  suite sans accusé, l'intégration le signale : capteur *Clé USB* (problème) sur l'appareil
+  « Clé USB edisio », alerte dans *Paramètres → Réparations*, lumières indisponibles. Elle tente
+  alors une relance (réouverture du port avec impulsion DTR/RTS, efficacité non vérifiée), au plus
+  une fois par 30 min. Le capteur peut déclencher une automatisation, par exemple couper puis
+  rétablir l'alimentation du port USB.
 * Un appui sur un canal **hors de la disposition choisie** (nombre de boutons mal indiqué) crée
   une entité supplémentaire, mais ce tout premier appui n'est pas rapporté : corrigez le nombre de boutons.
 * **Supprimer** un appareil : depuis sa fiche (Supprimer l'appareil) ou *Configurer → Supprimer

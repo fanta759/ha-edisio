@@ -127,6 +127,7 @@ class FakeHass:
         self.entities = []
         self.pending = []
         self.services = FakeServices()
+        self.data = {}
 
     def add_entities(self, entities):
         for entity in list(entities):
@@ -154,7 +155,10 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.dongle = FakeDongle([SimModule(DIMMER, "dimmer", on=True, step=32),
                                   SimModule(ON_OFF, "on_off", on=False)])
 
-        async def fake_open_serial(port):
+        self.opened = []
+
+        async def fake_open_serial(port, **kwargs):
+            self.opened.append(kwargs)
             return self.dongle.reader, self.dongle
 
         self.original_open = integration.open_serial
@@ -303,6 +307,45 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(integration.options_signature(base), integration.options_signature(more_channels))
         self.assertNotEqual(integration.options_signature(base), integration.options_signature(other_count))
 
+    async def test_frozen_dongle_raises_an_issue_and_reloads_once(self):
+        issues = sys.modules["homeassistant.helpers.issue_registry"].created
+        issues.clear()
+        sensor = self.entities("EdisioDongleProblem")[0]
+        await wait_until(lambda: self.hub.dongle_ok is True)
+        self.assertFalse(sensor.is_on)
+        self.dongle.ack = False
+        for _ in range(3):
+            await self.hub.async_refresh(DIMMER)
+        self.assertTrue(sensor.is_on)
+        self.assertIn(("edisio", "dongle_frozen_entry1"), issues)
+        self.assertEqual(self.hass.config_entries.reloads, ["entry1"])
+        # rechargement : réouverture avec impulsion DTR/RTS
+        self.assertIn("entry1", self.hass.data["edisio"]["recovery"]["pulse"])
+        # toujours figée peu après : pas de nouvelle relance automatique
+        self.hub._set_dongle_ok(True)
+        self.hub._set_dongle_ok(False)
+        self.assertEqual(self.hass.config_entries.reloads, ["entry1"])
+        # elle répond de nouveau : l'alerte disparaît
+        self.dongle.ack = True
+        await self.hub.async_refresh(DIMMER)
+        self.assertNotIn(("edisio", "dongle_frozen_entry1"), issues)
+        self.assertFalse(sensor.is_on)
+
+    async def test_setup_pulses_control_lines_only_after_a_recovery(self):
+        self.assertEqual(self.opened, [{"pulse_lines": False}])
+        self.hass.data["edisio"]["recovery"]["pulse"].add("entry1")
+        await integration.async_unload_entry(self.hass, self.entry)
+        self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+        await asyncio.gather(*self.hass.pending)
+        self.assertEqual(self.opened[-1], {"pulse_lines": True})
+        self.assertNotIn("entry1", self.hass.data["edisio"]["recovery"]["pulse"])
+
+    async def test_signature_includes_associations(self):
+        options = device_options()
+        before = integration.options_signature(options)
+        options["devices"][2]["targets"] = [DIMMER]
+        self.assertNotEqual(integration.options_signature(options), before)
+
     async def test_battery_voltage(self):
         sensor = self.entities("EdisioBatteryVoltage")[0]
         self.dongle.reader.feed_data(Frame(SWITCH, 7, 1, 30, 1, 0, 0x03).to_bytes())
@@ -352,7 +395,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_menu_and_settings(self):
         flow = self.options_flow()
         self.assertEqual((await flow.async_step_init())["menu_options"],
-                         ["add_device", "edit_buttons", "remove_device", "settings"])
+                         ["add_device", "edit_buttons", "associate", "remove_device", "settings"])
         result = await flow.async_step_settings({"poll_interval": 90})
         self.assertEqual(result["data"]["poll_interval"], 90)
         self.assertEqual(len(result["data"]["devices"]), 3)
@@ -386,7 +429,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         done = await flow.async_step_add_switch_buttons({"buttons": "4"})
         added = done["data"]["devices"][-1]
         self.assertEqual(added, {"pid": "99887766", "name": "Chambre", "kind": "switch",
-                                 "channels": [1, 3, 7, 8], "buttons": 4})
+                                 "channels": [1, 3, 7, 8], "buttons": 4, "targets": []})
 
     async def test_suggested_button_count_follows_heard_channels(self):
         dongle = FakeDongle([])
@@ -420,12 +463,12 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         await flow.async_step_add_device({"pid": "11223344"})
         done = await flow.async_step_add_device_details({"name": "Cuisine", "kind": "on_off"})
         self.assertEqual(done["data"]["devices"][-1],
-                         {"pid": "11223344", "name": "Cuisine", "kind": "on_off", "channels": [], "buttons": 0})
+                         {"pid": "11223344", "name": "Cuisine", "kind": "on_off", "channels": [], "buttons": 0, "targets": []})
 
     async def test_edit_number_of_buttons(self):
         flow = self.options_flow()
         menu = await flow.async_step_init()
-        self.assertEqual(menu["menu_options"], ["add_device", "edit_buttons", "remove_device", "settings"])
+        self.assertEqual(menu["menu_options"], ["add_device", "edit_buttons", "associate", "remove_device", "settings"])
         form = await flow.async_step_edit_buttons()
         self.assertEqual(form["step_id"], "edit_buttons")
         count = await flow.async_step_edit_buttons({"pid": SWITCH})
@@ -441,6 +484,31 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         menu = await flow.async_step_init()
         self.assertEqual(menu["menu_options"], ["add_device", "remove_device", "settings"])
         self.assertEqual((await flow.async_step_edit_buttons())["reason"], "no_switches")
+
+    async def test_settings_accept_zero_but_refuse_short_intervals(self):
+        flow = self.options_flow()
+        bad = await flow.async_step_settings({"poll_interval": 5})
+        self.assertEqual(bad["errors"], {"poll_interval": "poll_too_short"})
+        result = await flow.async_step_settings({"poll_interval": 0})
+        self.assertEqual(result["data"]["poll_interval"], 0)
+
+    async def test_associate_switch_with_lights(self):
+        flow = self.options_flow()
+        form = await flow.async_step_associate()
+        self.assertEqual(form["step_id"], "associate")
+        targets = await flow.async_step_associate({"pid": SWITCH})
+        self.assertEqual(targets["step_id"], "associate_targets")
+        self.assertEqual(list(targets["data_schema"])[0].default, [])
+        done = await flow.async_step_associate_targets({"targets": [ON_OFF, "DEADBEEF"]})
+        saved = {d["pid"]: d for d in done["data"]["devices"]}
+        self.assertEqual(saved[SWITCH]["targets"], [ON_OFF])  # identifiant inconnu ignoré
+
+    async def test_removed_light_leaves_associations(self):
+        flow = self.options_flow()
+        flow.config_entry.options["devices"][2]["targets"] = [DIMMER, ON_OFF]
+        result = await flow.async_step_remove_device({"remove": [ON_OFF]})
+        saved = {d["pid"]: d for d in result["data"]["devices"]}
+        self.assertEqual(saved[SWITCH]["targets"], [DIMMER])
 
     async def test_remove_devices(self):
         flow = self.options_flow()

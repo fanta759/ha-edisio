@@ -79,7 +79,7 @@
       },
       "associate": {
         "title": "Link buttons",
-        "description": "After a button press, only the lights linked to that button are read back. A button without links triggers no read-back.",
+        "description": "After a button press, only the lights linked to that button are read back. A button without links triggers no read-back.\n\nCurrent links:\n{summary}",
         "data": {
           "pid": "Switch"
         }
@@ -224,6 +224,16 @@
         "tx_guard": {
           "name": "Silence before sending",
           "description": "Overrides, during the test only, the silence imposed after a reception before transmitting (default 0.3 s)."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Read state",
+      "description": "Queries one or more edisio lights now and updates their state. The result (read or no answer) is shown below the form.",
+      "fields": {
+        "entity_id": {
+          "name": "Lights",
+          "description": "edisio lights to query."
         }
       }
     }

@@ -412,6 +412,11 @@ class EdisioHub:
         self._apply_status(status)
         return True
 
+    async def async_refresh_one(self, pid: str) -> bool:
+        """Lecture demandée (service, mise à jour d'entité) : attend les autres lectures."""
+        async with self._refresh_lock:
+            return await self.async_refresh(pid)
+
     async def async_refresh_all(self) -> None:
         await self.async_refresh_many(list(self.states))
 

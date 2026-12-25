@@ -128,7 +128,8 @@ def install():
     helpers.device_registry = registry
     helpers.entity_registry = entity_registry
     helpers.config_validation = _module("homeassistant.helpers.config_validation",
-                                        config_entry_only_config_schema=lambda domain: {}, entity_id=str)
+                                        config_entry_only_config_schema=lambda domain: {}, entity_id=str,
+                                        entity_ids=lambda v: [v] if isinstance(v, str) else list(v))
     helpers.selector = sys.modules["homeassistant.helpers.selector"]
     _module("homeassistant.components")
     _module("homeassistant.components.light", ATTR_BRIGHTNESS="brightness", LightEntity=_Entity,

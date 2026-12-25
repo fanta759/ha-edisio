@@ -217,6 +217,25 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                 await integration._async_run_test(FakeCall(self.hass, {"entity_id": entity_id}))
             self.assertEqual(ctx.exception.kwargs["translation_key"], "not_an_edisio_light")
 
+    async def test_refresh_service_reads_each_light(self):
+        await integration.async_setup(self.hass, {})
+        registered = self.hass.services.registered[("edisio", "refresh")]
+        self.assertEqual(registered["supports_response"].name, "OPTIONAL")
+        result = await integration._async_refresh(
+            FakeCall(self.hass, {"entity_id": ["light.salon", "light.couloir"]}))
+        json.dumps(result)
+        self.assertEqual(result["light.salon"]["read"], True)
+        self.assertEqual(result["light.salon"]["is_on"], True)
+        self.assertEqual((result["light.couloir"]["read"], result["light.couloir"]["is_on"]), (True, False))
+        with self.assertRaises(ServiceValidationError):
+            await integration._async_refresh(FakeCall(self.hass, {"entity_id": ["light.other"]}))
+
+    async def test_update_entity_queries_the_light(self):
+        light = next(e for e in self.entities("EdisioLight") if e._attr_unique_id == ON_OFF)
+        self.dongle.modules[ON_OFF].on = True
+        await light.async_update()
+        self.assertTrue(light.is_on)
+
     async def test_selftest_service_reports_impossible_combinations(self):
         call = FakeCall(self.hass, {"entity_id": "light.couloir", "test": "brightness"})
         with self.assertRaises(ServiceValidationError) as ctx:
@@ -287,9 +306,19 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.entities("EdisioButtonEvent")), 3)
 
     async def test_button_roles_for_mode_2(self):
-        self.assertEqual(self.button(7)._attr_extra_state_attributes, {"channel": 7, "mode2_role": "off"})
-        self.assertEqual(self.button(8)._attr_extra_state_attributes, {"channel": 8, "mode2_role": "on"})
-        self.assertEqual(self.button(2)._attr_extra_state_attributes, {"channel": 2, "mode2_role": None})
+        self.assertEqual(self.button(7)._attr_extra_state_attributes,
+                         {"channel": 7, "mode2_role": "off", "linked_lights": []})
+        self.assertEqual(self.button(8)._attr_extra_state_attributes["mode2_role"], "on")
+        self.assertEqual(self.button(2)._attr_extra_state_attributes["mode2_role"], None)
+
+    async def test_button_shows_its_linked_lights(self):
+        from custom_components.edisio.event import EdisioButtonEvent
+        from custom_components.edisio.hub import DeviceConfig
+        switch = DeviceConfig.from_dict({**device_options()["devices"][2],
+                                         "links": {"7": [ON_OFF, DIMMER, "DEADBEEF"]}})
+        entity = EdisioButtonEvent(self.hub, switch, 7)
+        self.assertEqual(entity._attr_extra_state_attributes["linked_lights"],
+                         ["Couloir", "Salon", "DEADBEEF"])
 
     async def test_stale_button_entities_are_pruned(self):
         self.assertEqual(self.entity_registry.removed, ["event.old_channel"])
@@ -524,6 +553,14 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         finally:
             config_flow.er.async_get = original
         self.assertEqual(text, "- canal 5 : event.old_channel\n- canal 7 : Led évier")
+
+    async def test_associate_step_summarises_every_switch(self):
+        flow = self.options_flow()
+        flow.config_entry.options["devices"][2]["links"] = {"7": [DIMMER, ON_OFF]}
+        form = await flow.async_step_associate()
+        self.assertEqual(form["description_placeholders"]["summary"],
+                         "**Interrupteur**\n- canal 2 → aucune relecture\n"
+                         "- canal 7 → Salon, Couloir\n- canal 8 → aucune relecture")
 
     async def test_removed_light_leaves_associations(self):
         flow = self.options_flow()

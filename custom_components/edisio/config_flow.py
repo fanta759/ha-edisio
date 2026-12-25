@@ -406,25 +406,61 @@ class EdisioOptionsFlow(OptionsFlow):
                 )
             }
         )
-        return self.async_show_form(step_id="associate", data_schema=schema)
+        return self.async_show_form(
+            step_id="associate",
+            data_schema=schema,
+            description_placeholders={"summary": self._links_summary()},
+        )
+
+    def _entity_registry(self):
+        try:
+            return er.async_get(self.hass)
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _button_name(registry, pid: str, channel: int) -> str:
+        """Nom de l'entité du bouton (« » si inconnu)."""
+        if registry is None:
+            return ""
+        entity_id = registry.async_get_entity_id("event", DOMAIN, f"{pid}_{channel}")
+        entry = registry.async_get(entity_id) if entity_id else None
+        if entry is None:
+            return ""
+        return entry.name or entry.original_name or entity_id
+
+    def _channel_word(self) -> str:
+        return "canal" if self.hass.config.language[:2] == "fr" else "channel"
 
     def _button_names(self, pid: str, channels) -> str:
         """« canal 3 : Bouton cuisine » pour chaque bouton, d'après le nom de son entité."""
+        registry = self._entity_registry()
+        word = self._channel_word()
         lines = []
-        word = "canal" if self.hass.config.language[:2] == "fr" else "channel"
-        try:
-            registry = er.async_get(self.hass)
-        except Exception:  # noqa: BLE001
-            registry = None
         for channel in channels:
-            name = ""
-            if registry is not None:
-                entity_id = registry.async_get_entity_id("event", DOMAIN, f"{pid}_{channel}")
-                entry = registry.async_get(entity_id) if entity_id else None
-                if entry is not None:
-                    name = entry.name or entry.original_name or entity_id
+            name = self._button_name(registry, pid, channel)
             lines.append(f"- {word} {channel}" + (f" : {name}" if name else ""))
         return "\n".join(lines)
+
+    def _links_summary(self) -> str:
+        """Associations de tous les interrupteurs, pour les voir sans les ouvrir un par un."""
+        registry = self._entity_registry()
+        word = self._channel_word()
+        french = self.hass.config.language[:2] == "fr"
+        none = "aucune relecture" if french else "no read-back"
+        light_names = {d["pid"]: d["name"] for d in self._lights()}
+        blocks = []
+        for switch in self._switches():
+            links = dict(DeviceConfig.from_dict(switch).links)
+            channels = sorted({*(int(c) for c in switch.get("channels", [])), *links})
+            lines = [f"**{switch['name']}**"]
+            for channel in channels:
+                name = self._button_name(registry, switch["pid"], channel)
+                label = f"{word} {channel}" + (f" ({name})" if name else "")
+                targets = ", ".join(light_names.get(p, p) for p in links.get(channel, ()))
+                lines.append(f"- {label} → {targets or none}")
+            blocks.append("\n".join(lines))
+        return "\n\n".join(blocks)
 
     async def async_step_associate_buttons(
         self, user_input: dict[str, Any] | None = None

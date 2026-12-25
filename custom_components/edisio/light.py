@@ -69,6 +69,10 @@ class EdisioLight(LightEntity):
             return self._light_state.brightness
         return None
 
+    async def async_update(self) -> None:
+        """Lecture forcée (homeassistant.update_entity) ; pas d'interrogation périodique par HA."""
+        await self._hub.async_refresh_one(self._pid)
+
     async def async_turn_on(self, **kwargs: Any) -> None:
         brightness = kwargs.get(ATTR_BRIGHTNESS) if self._dimmer else None
         await self._run(self._hub.async_turn_on(self._pid, brightness))

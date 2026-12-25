@@ -66,6 +66,10 @@ ou `null`).
   périodique** (valeur 0) : la clé est alors seulement contrôlée par une interrogation après
   15 min sans échange. Limite : un état changé autrement (minuterie du module, bouton sans
   association, télécommande non configurée) n'est alors plus vu.
+  **Voir les associations** : la première fenêtre de cette option les résume pour tous les
+  interrupteurs, et chaque entité bouton porte l'attribut `linked_lights`.
+* **Relire l'état à la demande** : action `edisio.refresh` (une ou plusieurs lumières ; la réponse
+  indique pour chacune si l'état a été lu), ou `homeassistant.update_entity`.
 * **Commandes vérifiées** : l'intégration relit l'état 1 s après chaque commande ; si le module ne
   l'a pas appliquée (allumage, extinction ou pas de luminosité différent), elle la renvoie, 2 fois au
   plus, puis affiche l'état réellement lu. Une trame n'est émise que 0,3 s après la dernière réception :

@@ -79,7 +79,7 @@
       },
       "associate": {
         "title": "Associer des boutons",
-        "description": "Après un appui sur un bouton, seules les lumières qui lui sont associées sont relues. Un bouton sans association ne déclenche aucune relecture.",
+        "description": "Après un appui sur un bouton, seules les lumières qui lui sont associées sont relues. Un bouton sans association ne déclenche aucune relecture.\n\nAssociations actuelles :\n{summary}",
         "data": {
           "pid": "Interrupteur"
         }
@@ -224,6 +224,16 @@
         "tx_guard": {
           "name": "Silence avant émission",
           "description": "Remplace, pendant le test seulement, le silence imposé après une réception avant d'émettre (valeur par défaut : 0,3 s)."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Relire l'état",
+      "description": "Interroge maintenant une ou plusieurs lumières edisio et met à jour leur état. Le résultat (lu ou pas de réponse) s'affiche sous le formulaire.",
+      "fields": {
+        "entity_id": {
+          "name": "Lumières",
+          "description": "Lumières edisio à interroger."
         }
       }
     }

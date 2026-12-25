@@ -67,7 +67,15 @@ class EdisioButtonEvent(EventEntity):
         self._attr_unique_id = f"{device.pid}_{channel}"
         self._attr_translation_placeholders = {"channel": str(channel)}
         # rôle du canal si l'interrupteur est en mode on/off : "on", "off" ou None (TOGGLE seul)
-        self._attr_extra_state_attributes = {"channel": channel, "mode2_role": mode2_role(channel)}
+        # lumières relues après un appui (la configuration recharge l'intégration si elle change)
+        linked = [
+            hub.devices[p].name if p in hub.devices else p for p in device.targets_for(channel)
+        ]
+        self._attr_extra_state_attributes = {
+            "channel": channel,
+            "mode2_role": mode2_role(channel),
+            "linked_lights": linked,
+        }
         self._attr_device_info = device_info(device)
 
     async def async_added_to_hass(self) -> None:

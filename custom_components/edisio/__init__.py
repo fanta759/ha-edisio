@@ -64,6 +64,10 @@ RUN_TEST_SCHEMA = vol.Schema(
 )
 
 
+SERVICE_REFRESH = "refresh"
+REFRESH_SCHEMA = vol.Schema({vol.Required(ATTR_ENTITY_ID): cv.entity_ids})
+
+
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Enregistre le service de test de la bibliothèque (une fois pour toute l'intégration)."""
     hass.services.async_register(
@@ -73,12 +77,18 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         schema=RUN_TEST_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_REFRESH,
+        _async_refresh,
+        schema=REFRESH_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     return True
 
 
-async def _async_run_test(call: ServiceCall) -> dict:
-    hass = call.hass
-    entity_id = call.data[ATTR_ENTITY_ID]
+def _edisio_light(hass: HomeAssistant, entity_id: str):
+    """(entrée du registre, hub) d'une lumière edisio chargée, sinon ServiceValidationError."""
     item = er.async_get(hass).async_get(entity_id)
     if item is None or item.platform != DOMAIN or item.domain != "light":
         raise ServiceValidationError(
@@ -90,9 +100,33 @@ async def _async_run_test(call: ServiceCall) -> dict:
     runtime = getattr(entry, "runtime_data", None)
     if runtime is None:
         raise ServiceValidationError(translation_domain=DOMAIN, translation_key="entry_not_loaded")
+    return item, runtime.hub
+
+
+async def _async_refresh(call: ServiceCall) -> dict:
+    """Interroge chaque lumière demandée, l'une après l'autre ; résultat par entité."""
+    targets = [_edisio_light(call.hass, entity_id) for entity_id in call.data[ATTR_ENTITY_ID]]
+    result = {}
+    for item, hub in targets:
+        if not hub.connected:
+            result[item.entity_id] = {"read": False, "error": "clé déconnectée"}
+            continue
+        read = await hub.async_refresh_one(item.unique_id)
+        state = hub.states[item.unique_id]
+        result[item.entity_id] = {
+            "read": read,
+            "is_on": state.is_on,
+            "brightness": state.brightness,
+            "available": state.available,
+        }
+    return result
+
+
+async def _async_run_test(call: ServiceCall) -> dict:
+    item, hub = _edisio_light(call.hass, call.data[ATTR_ENTITY_ID])
     try:
         return await async_run_test(
-            runtime.hub,
+            hub,
             item.unique_id,
             mode=call.data.get("test", "on_off"),
             repetitions=call.data.get("repetitions", 5),

@@ -53,3 +53,12 @@ run_test:
           step: 0.1
           unit_of_measurement: s
           mode: box
+refresh:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          integration: edisio
+          domain: light
+          multiple: true

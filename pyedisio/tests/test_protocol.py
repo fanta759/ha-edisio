@@ -101,7 +101,9 @@ class ParserTests(unittest.TestCase):
 
     def test_command_enum_values(self):
         self.assertEqual([int(c) for c in Command],
-                         [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x09, 0x0A, 0x20, 0x21])
+                         [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x09, 0x0A, 0x20, 0x21, 0x23, 0x29])
+        # jamais SAVE_CUSTOM (écriture des paramètres) ni DEL_ALL (effacement des appairages)
+        self.assertFalse({0x24, 0x18} & {int(c) for c in Command})
 
 
 if __name__ == "__main__":

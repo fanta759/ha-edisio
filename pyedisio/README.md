@@ -75,7 +75,9 @@ répond pas à l'interrogation), `ConnectionClosedError`.
 * Le module ne signale pas seul un changement fait par un interrupteur appairé :
   après un `ButtonEvent`, interroger les modules concernés environ 1 s plus tard.
 * Appui long : le matériel n'émet rien au relâchement ; la fin est déduite d'un silence (`hold_timeout`, 0,6 s).
-* Hors périmètre : lecture et écriture des paramètres des modules (minuterie,
+* Paramètres des modules : `read_custom()` envoie une lecture (`READ_CUSTOM`, expérimental,
+  réponses non décodées) ; l'écriture (`SAVE_CUSTOM`) n'est jamais émise.
+* Hors périmètre : décodage et écriture des paramètres des modules (minuterie,
   meshing, coupure du mode variateur), appairage, modules à plusieurs canaux,
   volets, capteurs. L'octet de batterie (`BL`) est conservé brut ; il n'est fiable que sur la 1re trame d'un appui court (`battery_is_reliable`).
 * Le rôle de RMAX/RC (sauts radio, mode « meshing ») est une hypothèse non vérifiée.

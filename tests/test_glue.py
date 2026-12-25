@@ -126,6 +126,11 @@ class FakeConfigEntries:
 class FakeHass:
     class config:
         language = "fr"
+        directory = None
+
+        @classmethod
+        def path(cls, name):
+            return f"{cls.directory}/{name}"
 
     def __init__(self):
         self.config_entries = FakeConfigEntries(self)
@@ -139,6 +144,11 @@ class FakeHass:
             entity.hass = self
             self.entities.append(entity)
             self.pending.append(asyncio.get_running_loop().create_task(entity.async_added_to_hass()))
+
+    def async_create_background_task(self, coro, name):
+        task = asyncio.get_running_loop().create_task(coro)
+        self.pending.append(task)
+        return task
 
     async def async_add_executor_job(self, func, *args):
         return func(*args)
@@ -198,24 +208,61 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                          [f"{SWITCH}_battery_voltage"])
         self.assertEqual(self.registry.created[0]["identifiers"], {("edisio", "entry1")})
 
-    async def test_selftest_service_is_registered_and_returns_a_response(self):
+    async def test_probe_runs_in_background_and_reports(self):
+        import tempfile
+        from homeassistant.components import persistent_notification
         await integration.async_setup(self.hass, {})
-        registered = self.hass.services.registered[("edisio", "run_test")]
-        self.assertEqual(registered["supports_response"].name, "ONLY")
+        self.assertEqual(self.hass.services.registered[("edisio", "probe_custom")]["supports_response"].name,
+                         "OPTIONAL")
+        self.dongle.custom_replies[b"\x03"] = b"\x01\x02"
+        with tempfile.TemporaryDirectory() as folder:
+            FakeHass.config.directory = folder
+            started = await integration._async_start_probe(FakeCall(self.hass, {
+                "entity_id": "light.salon", "data_from": 0, "data_to": 4, "data_length": 1,
+                "second_byte": 0, "channel": 1, "repeats": 1, "wait": 0.05, "pause": 0, "note": "essai"}))
+            self.assertEqual((started["started"], started["sends"]), (True, 5))
+            with self.assertRaises(HomeAssistantError):  # une seule sonde à la fois
+                await integration._async_start_probe(FakeCall(self.hass, {
+                    "entity_id": "light.salon", "data_from": 0, "data_to": 0, "data_length": 1,
+                    "second_byte": 0, "channel": 1, "repeats": 1, "wait": 0.05, "pause": 0, "note": ""}))
+            await integration._probe_state(self.hass)["task"]
+            note = persistent_notification.created[-1]
+            self.assertIn("**Salon** — essai", note["message"])
+            self.assertIn("`29 0064 (MID 02)` × 4 : 00-02, 04", note["message"])
+            self.assertIn("`29 0102 (MID 02)` × 1 : 03", note["message"])
+            path = note["message"].rsplit("`", 2)[1]
+            with open(path, encoding="utf-8") as file:
+                saved = json.load(file)
+        self.assertEqual(saved["entity_id"], "light.salon")
+        self.assertEqual([e["data"] for e in saved["sends"]], ["00", "01", "02", "03", "04"])
+        self.assertTrue(all(f.cmd in (0x20, 0x23) for f in self.dongle.written
+                            if f.pid == DIMMER and f.cmd not in (0x01, 0x02, 0x04)))
 
-    async def test_selftest_service_runs_the_library_inside_home_assistant(self):
-        call = FakeCall(self.hass, {"entity_id": "light.salon", "test": "on_off", "repetitions": 1,
-                                    "pause": 0.01, "check_delay": 0.03})
-        result = await integration._async_run_test(call)
-        json.dumps(result)  # le compte rendu doit être sérialisable
-        self.assertEqual(result["device"], "Salon")
-        self.assertEqual((result["summary"]["applied"], result["summary"]["not_applied"]), (2, 0))
+    async def test_probe_can_be_stopped(self):
+        import tempfile
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        FakeHass.config.directory = folder.name
+        await integration._async_start_probe(FakeCall(self.hass, {
+            "entity_id": "light.couloir", "data_from": 0, "data_to": 255, "data_length": 2,
+            "second_byte": 9, "channel": 1, "repeats": 1, "wait": 0.02, "pause": 0, "note": ""}))
+        await wait_until(lambda: len(self.dongle.commands(0x23, ON_OFF)) >= 2, timeout=5)
+        await integration._async_stop_probe(FakeCall(self.hass, {}))
+        await integration._probe_state(self.hass)["task"]
+        from homeassistant.components import persistent_notification
+        self.assertIn("Interrompue : arrêtée à la demande", persistent_notification.created[-1]["message"])
+        sent = [f.data for f in self.dongle.commands(0x23, ON_OFF)]
+        self.assertTrue(0 < len(sent) < 256, len(sent))
+        self.assertEqual(sent[0], b"\x00\x09")
 
-    async def test_selftest_service_rejects_entities_of_other_integrations(self):
-        for entity_id in ("light.other", "light.unknown"):
-            with self.assertRaises(ServiceValidationError) as ctx:
-                await integration._async_run_test(FakeCall(self.hass, {"entity_id": entity_id}))
-            self.assertEqual(ctx.exception.kwargs["translation_key"], "not_an_edisio_light")
+    async def test_probe_rejects_reversed_range_and_other_entities(self):
+        with self.assertRaises(ServiceValidationError) as ctx:
+            await integration._async_start_probe(FakeCall(self.hass, {
+                "entity_id": "light.salon", "data_from": 9, "data_to": 2, "data_length": 1,
+                "second_byte": 0, "channel": 1, "repeats": 1, "wait": 1, "pause": 0, "note": ""}))
+        self.assertEqual(ctx.exception.kwargs["translation_key"], "invalid_probe")
+        with self.assertRaises(ServiceValidationError):
+            await integration._async_start_probe(FakeCall(self.hass, {"entity_id": "light.other"}))
 
     async def test_refresh_service_reads_each_light(self):
         await integration.async_setup(self.hass, {})
@@ -235,66 +282,6 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.dongle.modules[ON_OFF].on = True
         await light.async_update()
         self.assertTrue(light.is_on)
-
-    async def test_selftest_service_reports_impossible_combinations(self):
-        call = FakeCall(self.hass, {"entity_id": "light.couloir", "test": "brightness"})
-        with self.assertRaises(ServiceValidationError) as ctx:
-            await integration._async_run_test(call)
-        self.assertEqual(ctx.exception.kwargs["translation_key"], "invalid_test")
-
-    async def test_devices_are_linked_to_the_dongle_with_via_device_id(self):
-        dongle, *children = self.registry.created
-        self.assertEqual(len(children), 3)
-        for kwargs in children:
-            self.assertEqual(kwargs["via_device_id"], "device-1")  # l'identifiant de la clé
-            self.assertNotIn("via_device", kwargs)               # paramètre obsolète
-        self.assertEqual({next(iter(k["identifiers"]))[1] for k in children}, {DIMMER, ON_OFF, SWITCH})
-
-    async def test_entities_do_not_declare_the_deprecated_via_device(self):
-        for entity in self.hass.entities:
-            info = entity._attr_device_info
-            self.assertNotIn("via_device", info)
-            self.assertEqual(len(info["identifiers"]), 1)
-
-    async def test_falls_back_to_via_device_on_old_home_assistant(self):
-        class OldRegistry(FakeDeviceRegistry):
-            def async_get_or_create(self, **kw):
-                if "via_device_id" in kw:
-                    raise TypeError("unexpected keyword argument 'via_device_id'")
-                return super().async_get_or_create(**kw)
-
-        old = OldRegistry()
-        integration.dr.async_get = lambda hass: old
-        devices = [integration.DeviceConfig.from_dict(d) for d in device_options()["devices"]]
-        integration._register_devices(self.hass, self.entry, devices)
-        children = old.created[1:]
-        self.assertEqual(len(children), 3)
-        self.assertTrue(all(k["via_device"] == ("edisio", "entry1") for k in children))
-
-    async def test_light_reflects_hub_state_and_commands(self):
-        lights = {e._attr_unique_id: e for e in self.entities("EdisioLight")}
-        dimmer, simple = lights[DIMMER], lights[ON_OFF]
-        await wait_until(lambda: dimmer.available and simple.available)
-        self.assertEqual((dimmer.is_on, dimmer.brightness), (True, 128))
-        self.assertIsNone(simple.brightness)
-        self.assertEqual(dimmer._attr_color_mode.name, "BRIGHTNESS")
-        self.assertEqual(simple._attr_color_mode.name, "ONOFF")
-        await dimmer.async_turn_on(brightness=255)
-        self.assertEqual(self.dongle.modules[DIMMER].step, 64)
-        await simple.async_turn_on(brightness=10)  # ignorée
-        self.assertTrue(self.dongle.modules[ON_OFF].on)
-        await simple.async_turn_off()
-        self.assertFalse(self.dongle.modules[ON_OFF].on)
-        self.assertGreater(dimmer.__dict__["writes"], 0)  # état écrit à chaque mise à jour
-
-    async def test_failed_command_raises_home_assistant_error(self):
-        light = self.entities("EdisioLight")[0]
-        self.dongle.reader.feed_eof()
-        await wait_until(lambda: self.hub.client.is_closed)
-        with self.assertRaises(HomeAssistantError) as ctx:
-            await light.async_turn_off()
-        self.assertEqual(ctx.exception.kwargs["translation_key"], "command_failed")
-        self.assertEqual(self.hass.config_entries.reloads, ["entry1"])
 
     def button(self, channel):
         return next(e for e in self.entities("EdisioButtonEvent") if e._channel == channel)

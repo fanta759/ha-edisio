@@ -53,6 +53,7 @@ class FakeDongle:
         self.silent = set()
         self.drop_commands = 0  # commandes acquittées mais pas appliquées par le module
         self.ack = True  # False : le dongle n'acquitte plus rien
+        self.custom_replies = {}  # données READ_CUSTOM → données REPORT_CUSTOM (défaut 00 64)
 
     def write(self, data):
         self.written.append(Frame.from_bytes(bytes(data)))
@@ -66,6 +67,9 @@ class FakeDongle:
             if frame.cmd == 0x20 and frame.pid not in self.silent:
                 reply += Frame(frame.pid, 1, module.mid, 0x21, 5, 0, 0x21,
                                module.status_data()).to_bytes()
+            elif frame.cmd == 0x23 and frame.data and frame.pid not in self.silent:
+                reply += Frame(frame.pid, 1, module.mid, 0x21, 5, 0, 0x29,
+                               self.custom_replies.get(frame.data, b"\x00\x64")).to_bytes()
             elif frame.cmd == 0x01 and not lost:
                 module.on_command()
             elif frame.cmd == 0x02 and not lost:

@@ -139,13 +139,6 @@
         "4": "4 boutons (canaux 1, 3, 7 et 8)",
         "5": "5 boutons (canaux 1, 3, 5, 7 et 8)"
       }
-    },
-    "test": {
-      "options": {
-        "on_off": "Allumer / éteindre",
-        "brightness": "Changements de luminosité (variateur)",
-        "query": "Lectures d'état"
-      }
     }
   },
   "entity": {
@@ -189,44 +182,14 @@
     "entry_not_loaded": {
       "message": "L'intégration edisio n'est pas chargée."
     },
-    "invalid_test": {
-      "message": "Test impossible : {error}"
+    "probe_running": {
+      "message": "Une sonde est déjà en cours (action edisio.stop_probe pour l'arrêter)."
     },
-    "test_running": {
-      "message": "Un test est déjà en cours."
+    "invalid_probe": {
+      "message": "Réglages de sonde impossibles : {error}"
     }
   },
   "services": {
-    "run_test": {
-      "name": "Tester la bibliothèque",
-      "description": "Envoie de vraies commandes à une lumière par la bibliothèque (sans l'état optimiste ni la vérification de l'intégration) et mesure les délais et la fiabilité. La lumière clignote pendant le test ; le résultat s'affiche sous le formulaire.",
-      "fields": {
-        "entity_id": {
-          "name": "Lumière",
-          "description": "Lumière edisio à tester."
-        },
-        "test": {
-          "name": "Test",
-          "description": "Quoi tester : allumer/éteindre, changements de luminosité (variateur) ou simples lectures d'état."
-        },
-        "repetitions": {
-          "name": "Répétitions",
-          "description": "Nombre de répétitions (une répétition = éteindre puis allumer)."
-        },
-        "pause": {
-          "name": "Pause",
-          "description": "Attente entre deux actions."
-        },
-        "check_delay": {
-          "name": "Délai de contrôle",
-          "description": "Attente avant de relire l'état pour vérifier que la commande a été appliquée."
-        },
-        "tx_guard": {
-          "name": "Silence avant émission",
-          "description": "Remplace, pendant le test seulement, le silence imposé après une réception avant d'émettre (valeur par défaut : 0,3 s)."
-        }
-      }
-    },
     "refresh": {
       "name": "Relire l'état",
       "description": "Interroge maintenant une ou plusieurs lumières edisio et met à jour leur état. Le résultat (lu ou pas de réponse) s'affiche sous le formulaire.",
@@ -236,6 +199,56 @@
           "description": "Lumières edisio à interroger."
         }
       }
+    },
+    "probe_custom": {
+      "name": "Sonder les paramètres d'un module",
+      "description": "Envoie au module des demandes de lecture des paramètres (READ_CUSTOM, lecture seule : rien n'est jamais écrit) en balayant l'octet de données, et regroupe les réponses. Durée : plusieurs minutes, en arrière-plan ; le compte rendu arrive par une notification, dans le journal et dans un fichier JSON du dossier de configuration. Les relectures de l'intégration attendent la fin de la sonde.",
+      "fields": {
+        "entity_id": {
+          "name": "Lumière",
+          "description": "Module à sonder."
+        },
+        "data_length": {
+          "name": "Longueur des données",
+          "description": "Nombre d'octets de données : 0 (aucun), 1 (octet balayé) ou 2 (octet balayé puis second octet fixe)."
+        },
+        "data_from": {
+          "name": "Premier octet",
+          "description": "Première valeur balayée (0 à 255)."
+        },
+        "data_to": {
+          "name": "Dernier octet",
+          "description": "Dernière valeur balayée (0 à 255)."
+        },
+        "second_byte": {
+          "name": "Second octet",
+          "description": "Valeur fixe du second octet quand la longueur est 2."
+        },
+        "channel": {
+          "name": "Canal",
+          "description": "Canal (CID) de la requête."
+        },
+        "repeats": {
+          "name": "Répétitions",
+          "description": "Envois par valeur (le module ne répond pas toujours)."
+        },
+        "wait": {
+          "name": "Attente de réponse",
+          "description": "Écoute après chaque envoi."
+        },
+        "pause": {
+          "name": "Pause",
+          "description": "Attente supplémentaire entre deux envois."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Texte libre recopié dans le compte rendu, par ex. « minuterie activée »."
+        }
+      }
+    },
+    "stop_probe": {
+      "name": "Arrêter la sonde",
+      "description": "Arrête la sonde en cours ; le compte rendu partiel est quand même publié."
     }
   },
   "issues": {

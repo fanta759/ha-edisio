@@ -92,6 +92,27 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         await client.turn_on("AB000002")
         self.assertEqual(client.silent_sends, 0)
 
+    async def test_read_custom_collects_every_reply_of_the_module(self):
+        from pyedisio.protocol import Frame, read_custom_frame
+        report = Frame("AB000001", 1, 0x02, 0x21, 0x05, 0x00, Command.REPORT_CUSTOM, b"\x00\x64")
+        other = Frame("AB000009", 1, 0x02, 0x21, 0x05, 0x00, Command.REPORT_CUSTOM, b"\x00\x64")
+
+        def responder(data, n):
+            # ACK puis deux fois la même réponse (doublon radio) et une trame d'un autre module
+            return ACK_BYTES + report.to_bytes() + report.to_bytes() + other.to_bytes()
+
+        client, link, _ = await self.make(responder)
+        attempts, frames = await client.read_custom("ab000001", b"\x07", wait=0.1)
+        self.assertEqual(attempts, 1)
+        self.assertEqual(link.written, [read_custom_frame("AB000001", b"\x07").to_bytes()])
+        self.assertEqual(frames, [report, report])
+        self.assertEqual(link.written[0][12], 0x23)  # toujours READ_CUSTOM
+
+    async def test_read_custom_refuses_long_data(self):
+        client, _, _ = await self.make()
+        with self.assertRaises(ValueError):
+            await client.read_custom("AB000001", b"\x00" * 5)
+
     async def test_write_error_means_connection_closed(self):
         client, link, _ = await self.make()
 

@@ -93,7 +93,8 @@ ou `null`).
   l'interrupteur (TOGGLE sur tout bouton, ou un bouton ON et un autre OFF). Le matériel n'émet
   rien au relâchement : `hold_end` arrive 0,6 s après la dernière trame.
 * **Non géré** : les trames « volet roulant » des interrupteurs (`09`/`0A`) sont ignorées ; les
-  paramètres des modules (minuterie, meshing, coupure du mode variateur) ne sont pas accessibles.
+  paramètres des modules (minuterie, meshing, coupure du mode variateur) ne sont pas accessibles
+  (voir la sonde expérimentale plus bas).
 * **Liaison perdue** (clé débranchée) : les lumières passent « indisponibles » et l'intégration
   se recharge toute seule.
 * **Clé figée** : certaines clés cessent de répondre au bout d'un moment (plus aucun accusé de
@@ -118,35 +119,32 @@ Aucune installation de Home Assistant n'est nécessaire (faux modules dans `test
 `scripts/sync_pyedisio.sh` recopie `pyedisio/src/pyedisio` dans le composant : à relancer après
 toute modification de la bibliothèque.
 
-## Tester la bibliothèque dans Home Assistant
+## Sonder les paramètres d'un module (expérimental)
 
-Le service `edisio.run_test` envoie de vraies commandes à une lumière **directement par la
-bibliothèque** (sans l'état optimiste ni la vérification de l'intégration), relit ensuite l'état et
-renvoie les délais et la fiabilité. La lumière clignote pendant le test.
-
-*Outils de développement → Actions* → `edisio : Tester la bibliothèque` → choisir la lumière →
-*Exécuter l'action* ; le compte rendu s'affiche sous le formulaire. En YAML :
+Le format de la lecture des paramètres (`READ_CUSTOM`, 0x23) est inconnu : jusqu'ici, toutes les
+variantes essayées ont reçu la même réponse `00 64`, quel que soit le réglage du module. L'action
+`edisio.probe_custom` balaie l'octet de données et regroupe les réponses identiques. **Lecture
+seule** : la bibliothèque n'émet jamais `SAVE_CUSTOM` (0x24) ni `DEL_ALL` (0x18).
 
 ```yaml
-action: edisio.run_test
+action: edisio.probe_custom
 data:
   entity_id: light.salon
-  test: on_off        # on_off, brightness (variateur) ou query (lectures seules)
-  repetitions: 5
-  pause: 2
-  tx_guard: 0.3       # facultatif : silence avant émission, pour ce test seulement
+  data_length: 1      # 0 (sans données), 1 (octet balayé) ou 2 (octet balayé + second_byte fixe)
+  data_from: 0
+  data_to: 255
+  repeats: 1          # envois par valeur (le module ne répond pas toujours)
+  note: minuterie désactivée
 ```
 
-À lire dans le résultat :
+La sonde tourne en arrière-plan (256 valeurs ≈ 8 min ; la réponse de l'action donne l'estimation).
+Pendant ce temps, les relectures de l'intégration attendent ; les commandes restent possibles.
+Le compte rendu arrive par une **notification**, dans le journal et dans un fichier
+`edisio_probe_<date>.json` du dossier de configuration. `edisio.stop_probe` l'arrête (compte rendu
+partiel publié). La sonde s'interrompt si la clé se fige.
 
-* `send_ms` : délai avant que le dongle accepte la trame (silence imposé + essais) ;
-* `attempts` : nombre d'envois nécessaires (1 = acquittée du premier coup) ;
-* `applied` : la lumière a bien changé (état relu `check_delay` secondes plus tard) ;
-* `read_ms` : durée d'une interrogation ; `summary` regroupe moyennes, maxima et échecs.
-
-Pour comparer des réglages, répéter le test avec `tx_guard` à 0, 0.3 puis 0.6 et regarder
-`not_applied` et `send_ms_avg`. Avec `on_off`, la lumière est d'abord allumée si elle était
-éteinte, pour que chaque étape change vraiment l'état.
+Méthode suggérée : sonder un module, changer **un seul** réglage (minuterie, meshing, mode
+variateur), sonder de nouveau avec une autre note, puis comparer les réponses.
 
 ## Dépannage : journaux
 

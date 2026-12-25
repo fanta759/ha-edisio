@@ -139,13 +139,6 @@
         "4": "4 buttons (channels 1, 3, 7 and 8)",
         "5": "5 buttons (channels 1, 3, 5, 7 and 8)"
       }
-    },
-    "test": {
-      "options": {
-        "on_off": "On / off",
-        "brightness": "Brightness changes (dimmer)",
-        "query": "State reads"
-      }
     }
   },
   "entity": {
@@ -189,44 +182,14 @@
     "entry_not_loaded": {
       "message": "The edisio integration is not loaded."
     },
-    "invalid_test": {
-      "message": "Test not possible: {error}"
+    "probe_running": {
+      "message": "A probe is already running (use edisio.stop_probe to stop it)."
     },
-    "test_running": {
-      "message": "A test is already running."
+    "invalid_probe": {
+      "message": "Impossible probe settings: {error}"
     }
   },
   "services": {
-    "run_test": {
-      "name": "Test the library",
-      "description": "Sends real commands to a light through the library (without the integration's optimistic state and verification) and measures delays and reliability. The light flashes during the test; the result is shown under the form.",
-      "fields": {
-        "entity_id": {
-          "name": "Light",
-          "description": "edisio light to test."
-        },
-        "test": {
-          "name": "Test",
-          "description": "What to test: on/off, brightness changes (dimmer) or plain state reads."
-        },
-        "repetitions": {
-          "name": "Repetitions",
-          "description": "Number of repetitions (one repetition = off then on)."
-        },
-        "pause": {
-          "name": "Pause",
-          "description": "Wait between two actions."
-        },
-        "check_delay": {
-          "name": "Check delay",
-          "description": "Wait before reading the state back to check the command was applied."
-        },
-        "tx_guard": {
-          "name": "Silence before sending",
-          "description": "Overrides, during the test only, the silence imposed after a reception before transmitting (default 0.3 s)."
-        }
-      }
-    },
     "refresh": {
       "name": "Read state",
       "description": "Queries one or more edisio lights now and updates their state. The result (read or no answer) is shown below the form.",
@@ -236,6 +199,56 @@
           "description": "edisio lights to query."
         }
       }
+    },
+    "probe_custom": {
+      "name": "Probe a module's parameters",
+      "description": "Sends parameter read requests (READ_CUSTOM, read-only: nothing is ever written) to the module, sweeping the data byte, and groups the replies. Takes several minutes in the background; the report arrives as a notification, in the log and as a JSON file in the configuration folder. The integration's read-backs wait for the probe to finish.",
+      "fields": {
+        "entity_id": {
+          "name": "Light",
+          "description": "Module to probe."
+        },
+        "data_length": {
+          "name": "Data length",
+          "description": "Number of data bytes: 0 (none), 1 (swept byte) or 2 (swept byte then fixed second byte)."
+        },
+        "data_from": {
+          "name": "First byte",
+          "description": "First swept value (0 to 255)."
+        },
+        "data_to": {
+          "name": "Last byte",
+          "description": "Last swept value (0 to 255)."
+        },
+        "second_byte": {
+          "name": "Second byte",
+          "description": "Fixed value of the second byte when the length is 2."
+        },
+        "channel": {
+          "name": "Channel",
+          "description": "Channel (CID) of the request."
+        },
+        "repeats": {
+          "name": "Repeats",
+          "description": "Sends per value (the module does not always answer)."
+        },
+        "wait": {
+          "name": "Reply wait",
+          "description": "Listening time after each send."
+        },
+        "pause": {
+          "name": "Pause",
+          "description": "Extra wait between two sends."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Free text copied into the report, e.g. \"timer enabled\"."
+        }
+      }
+    },
+    "stop_probe": {
+      "name": "Stop the probe",
+      "description": "Stops the running probe; the partial report is still published."
     }
   },
   "issues": {

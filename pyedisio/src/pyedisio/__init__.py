@@ -30,7 +30,7 @@ from .switches import (
 )
 from .transport import open_serial, pulse_control_lines
 
-__version__ = "0.1.10"
+__version__ = "0.1.11"
 
 __all__ = [
     "MODE2_OFF_CHANNELS",

@@ -49,6 +49,9 @@ class Command(enum.IntEnum):
     SHUTTER_CLOSE = 0x0A  # trame qui suit OFF, émise par un interrupteur (mode on/off)
     QUERY_STATUS = 0x20
     REPORT_STATUS = 0x21
+    READ_CUSTOM = 0x23  # lecture des paramètres d'un module (format de la requête inconnu)
+    REPORT_CUSTOM = 0x29  # réponse à READ_CUSTOM (contenu non décodé)
+    # SAVE_CUSTOM (0x24) et DEL_ALL (0x18) ne sont volontairement pas définis : jamais émis.
 
 
 class ProtocolError(ValueError):
@@ -134,6 +137,17 @@ def command_frame(pid: str, cmd: int, *, channel: int = 1, data: bytes = b"") ->
 def query_frame(pid: str, *, channel: int = 1) -> Frame:
     """Interrogation d'état (QUERY_STATUS), émise comme la passerelle (MID 0x16)."""
     return Frame(pid, channel, GATEWAY_MID, 0x21, 0x05, 0x00, int(Command.QUERY_STATUS))
+
+
+def read_custom_frame(pid: str, data: bytes, *, channel: int = 1) -> Frame:
+    """Lecture des paramètres (READ_CUSTOM), émise comme une interrogation de la passerelle.
+
+    Lecture seule : la commande est toujours 0x23. Le format attendu des données est inconnu ;
+    sans octet de données, aucun module n'a répondu.
+    """
+    if not 0 <= len(data) <= 4:
+        raise ValueError("READ_CUSTOM : 0 à 4 octets de données")
+    return Frame(pid, channel, GATEWAY_MID, 0x21, 0x05, 0x00, int(Command.READ_CUSTOM), bytes(data))
 
 
 @dataclass(frozen=True)

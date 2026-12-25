@@ -1,58 +1,3 @@
-run_test:
-  fields:
-    entity_id:
-      required: true
-      selector:
-        entity:
-          integration: edisio
-          domain: light
-    test:
-      required: false
-      default: on_off
-      selector:
-        select:
-          options:
-            - on_off
-            - brightness
-            - query
-          translation_key: test
-    repetitions:
-      required: false
-      default: 5
-      selector:
-        number:
-          min: 1
-          max: 10
-          mode: box
-    pause:
-      required: false
-      default: 2
-      selector:
-        number:
-          min: 0.5
-          max: 30
-          step: 0.5
-          unit_of_measurement: s
-          mode: box
-    check_delay:
-      required: false
-      default: 1
-      selector:
-        number:
-          min: 0.2
-          max: 10
-          step: 0.1
-          unit_of_measurement: s
-          mode: box
-    tx_guard:
-      required: false
-      selector:
-        number:
-          min: 0
-          max: 3
-          step: 0.1
-          unit_of_measurement: s
-          mode: box
 refresh:
   fields:
     entity_id:
@@ -62,3 +7,85 @@ refresh:
           integration: edisio
           domain: light
           multiple: true
+probe_custom:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          integration: edisio
+          domain: light
+    data_length:
+      required: false
+      default: 1
+      selector:
+        select:
+          options:
+            - "0"
+            - "1"
+            - "2"
+    data_from:
+      required: false
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box
+    data_to:
+      required: false
+      default: 255
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box
+    second_byte:
+      required: false
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box
+    channel:
+      required: false
+      default: 1
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box
+    repeats:
+      required: false
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 5
+          mode: box
+    wait:
+      required: false
+      default: 1.2
+      selector:
+        number:
+          min: 0.5
+          max: 5
+          step: 0.1
+          unit_of_measurement: s
+          mode: box
+    pause:
+      required: false
+      default: 0.3
+      selector:
+        number:
+          min: 0
+          max: 10
+          step: 0.1
+          unit_of_measurement: s
+          mode: box
+    note:
+      required: false
+      selector:
+        text:
+stop_probe:

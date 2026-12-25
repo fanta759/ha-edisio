@@ -43,6 +43,7 @@ from .protocol import (
     command_frame,
     normalize_pid,
     query_frame,
+    read_custom_frame,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -113,6 +114,7 @@ class EdisioClient:
         self._tx_lock = asyncio.Lock()
         self._listeners: list[Listener] = []
         self._waiters: dict[str, list[asyncio.Future[Frame]]] = {}
+        self._raw_watchers: list[Callable[[Frame], None]] = []  # toutes les trames, doublons compris
         self._seen: dict[tuple, float] = {}
         self._hold_timeout = hold_timeout
         self._holds: dict[tuple, asyncio.TimerHandle] = {}
@@ -291,6 +293,31 @@ class EdisioClient:
                     waiter.exception()  # marque l'exception comme lue (évite un message parasite)
         raise NoReplyError(f"pas de réponse de {pid}") from last_error
 
+    async def read_custom(
+        self, pid: str, data: bytes, *, channel: int = 1, wait: float = 1.5
+    ) -> tuple[int, list[Frame]]:
+        """Envoie READ_CUSTOM (lecture seule) et collecte les trames du module pendant `wait`.
+
+        Renvoie (essais avant l'ACK, trames reçues de ce module). Lève NoAckError sans ACK.
+        """
+        pid = normalize_pid(pid)
+        frame = read_custom_frame(pid, data, channel=channel)
+        received: list[Frame] = []
+        sent_at = [float("inf")]
+
+        def watch(item: Frame) -> None:
+            if item.pid == pid and time.monotonic() >= sent_at[0]:
+                received.append(item)
+
+        self._raw_watchers.append(watch)
+        try:
+            sent_at[0] = time.monotonic()
+            attempts = await self.send_frame(frame)
+            await asyncio.sleep(wait)
+        finally:
+            self._raw_watchers.remove(watch)
+        return attempts, received
+
     # --- réception --------------------------------------------------------
 
     async def _read_loop(self) -> None:
@@ -324,6 +351,8 @@ class EdisioClient:
             self._handle_frame(item)
 
     def _handle_frame(self, frame: Frame) -> None:
+        for watcher in list(self._raw_watchers):
+            watcher(frame)
         if frame.cmd == Command.REPORT_STATUS and time.monotonic() >= self._last_tx:
             # Une réponse reçue après notre dernière émission résout l'attente, même si une réponse
             # identique est arrivée peu avant : le dédoublonnage ne concerne que les écouteurs.

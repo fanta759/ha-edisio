@@ -131,7 +131,14 @@ def install():
                                         config_entry_only_config_schema=lambda domain: {}, entity_id=str,
                                         entity_ids=lambda v: [v] if isinstance(v, str) else list(v))
     helpers.selector = sys.modules["homeassistant.helpers.selector"]
-    _module("homeassistant.components")
+    components = _module("homeassistant.components")
+    notifications = []
+    components.persistent_notification = _module(
+        "homeassistant.components.persistent_notification",
+        created=notifications,
+        async_create=lambda hass, message, title=None, notification_id=None: notifications.append(
+            {"message": message, "title": title, "notification_id": notification_id}),
+    )
     _module("homeassistant.components.light", ATTR_BRIGHTNESS="brightness", LightEntity=_Entity,
             ColorMode=enum.Enum("ColorMode", {"BRIGHTNESS": "brightness", "ONOFF": "onoff"}))
     _module("homeassistant.components.event", EventEntity=_EventEntity,

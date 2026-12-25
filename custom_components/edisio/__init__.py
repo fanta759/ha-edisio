@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from dataclasses import dataclass
 
 import voluptuous as vol
 
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
@@ -29,7 +31,7 @@ from .const import (
 from .entity import MODELS
 from .hub import DeviceConfig, EdisioHub
 from .pyedisio import EdisioClient, open_serial
-from .selftest import MODES, async_run_test
+from .probe import async_probe, estimate_seconds, summary_markdown, variants
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,17 +53,23 @@ type EdisioConfigEntry = ConfigEntry[EdisioRuntime]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
-SERVICE_RUN_TEST = "run_test"
-RUN_TEST_SCHEMA = vol.Schema(
+SERVICE_PROBE = "probe_custom"
+SERVICE_STOP_PROBE = "stop_probe"
+PROBE_SCHEMA = vol.Schema(
     {
         vol.Required(ATTR_ENTITY_ID): cv.entity_id,
-        vol.Optional("test", default="on_off"): vol.In(MODES),
-        vol.Optional("repetitions", default=5): vol.All(vol.Coerce(int), vol.Range(min=1, max=10)),
-        vol.Optional("pause", default=2.0): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=30)),
-        vol.Optional("check_delay", default=1.0): vol.All(vol.Coerce(float), vol.Range(min=0.2, max=10)),
-        vol.Optional("tx_guard"): vol.All(vol.Coerce(float), vol.Range(min=0, max=3)),
+        vol.Optional("data_from", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
+        vol.Optional("data_to", default=255): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
+        vol.Optional("data_length", default=1): vol.All(vol.Coerce(int), vol.In((0, 1, 2))),
+        vol.Optional("second_byte", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
+        vol.Optional("channel", default=1): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
+        vol.Optional("repeats", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=5)),
+        vol.Optional("wait", default=1.2): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=5)),
+        vol.Optional("pause", default=0.3): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
+        vol.Optional("note", default=""): str,
     }
 )
+PROBE_NOTIFICATION = "edisio_probe"
 
 
 SERVICE_REFRESH = "refresh"
@@ -69,14 +77,15 @@ REFRESH_SCHEMA = vol.Schema({vol.Required(ATTR_ENTITY_ID): cv.entity_ids})
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Enregistre le service de test de la bibliothèque (une fois pour toute l'intégration)."""
+    """Enregistre les services (une fois pour toute l'intégration)."""
     hass.services.async_register(
         DOMAIN,
-        SERVICE_RUN_TEST,
-        _async_run_test,
-        schema=RUN_TEST_SCHEMA,
-        supports_response=SupportsResponse.ONLY,
+        SERVICE_PROBE,
+        _async_start_probe,
+        schema=PROBE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
     )
+    hass.services.async_register(DOMAIN, SERVICE_STOP_PROBE, _async_stop_probe)
     hass.services.async_register(
         DOMAIN,
         SERVICE_REFRESH,
@@ -122,26 +131,75 @@ async def _async_refresh(call: ServiceCall) -> dict:
     return result
 
 
-async def _async_run_test(call: ServiceCall) -> dict:
-    item, hub = _edisio_light(call.hass, call.data[ATTR_ENTITY_ID])
+def _probe_state(hass: HomeAssistant) -> dict:
+    return hass.data.setdefault(DOMAIN, {}).setdefault("probe", {"task": None, "stop": False})
+
+
+async def _async_start_probe(call: ServiceCall) -> dict:
+    """Lance la sonde READ_CUSTOM en arrière-plan (plusieurs minutes) ; le compte rendu arrive
+    par une notification persistante, le journal et un fichier JSON dans le dossier de config."""
+    hass = call.hass
+    item, hub = _edisio_light(hass, call.data[ATTR_ENTITY_ID])
+    state = _probe_state(hass)
+    if state["task"] is not None and not state["task"].done():
+        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="probe_running")
+    data = call.data
     try:
-        return await async_run_test(
-            hub,
-            item.unique_id,
-            mode=call.data.get("test", "on_off"),
-            repetitions=call.data.get("repetitions", 5),
-            pause=call.data.get("pause", 2.0),
-            check_delay=call.data.get("check_delay", 1.0),
-            tx_guard=call.data.get("tx_guard"),
-        )
+        count = len(variants(data["data_from"], data["data_to"], data["data_length"], data["second_byte"]))
     except ValueError as err:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
-            translation_key="invalid_test",
+            translation_key="invalid_probe",
             translation_placeholders={"error": str(err)},
         ) from err
-    except RuntimeError as err:
-        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="test_running") from err
+    estimate = estimate_seconds(count, data["repeats"], data["wait"], data["pause"])
+    state["stop"] = False
+
+    async def run() -> None:
+        try:
+            report = await async_probe(
+                hub,
+                item.unique_id,
+                data_from=data["data_from"],
+                data_to=data["data_to"],
+                length=data["data_length"],
+                second_byte=data["second_byte"],
+                channel=data["channel"],
+                repeats=data["repeats"],
+                wait=data["wait"],
+                pause=data["pause"],
+                note=data["note"],
+                should_stop=lambda: state["stop"],
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("sonde edisio en erreur")
+            return
+        report["entity_id"] = item.entity_id
+        path = await hass.async_add_executor_job(_save_report, hass, report)
+        _LOGGER.info("sonde edisio terminée (%s) : %s", path, json.dumps(report["summary"]))
+        message = summary_markdown(report) + (f"\n\nCompte rendu complet : `{path}`" if path else "")
+        persistent_notification.async_create(
+            hass, message, title="Sonde des paramètres edisio", notification_id=PROBE_NOTIFICATION
+        )
+
+    state["task"] = hass.async_create_background_task(run(), "edisio_probe")
+    return {"started": True, "sends": count * data["repeats"], "estimated_minutes": round(estimate / 60, 1)}
+
+
+async def _async_stop_probe(call: ServiceCall) -> None:
+    _probe_state(call.hass)["stop"] = True
+
+
+def _save_report(hass: HomeAssistant, report: dict) -> str | None:
+    """Écrit le compte rendu dans le dossier de configuration ; None si impossible."""
+    try:
+        path = hass.config.path(f"edisio_probe_{time.strftime('%Y%m%d_%H%M%S')}.json")
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump(report, file, ensure_ascii=False, indent=1)
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("compte rendu de sonde non enregistré")
+        return None
+    return path
 
 
 def options_signature(options) -> tuple:

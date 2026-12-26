@@ -27,7 +27,7 @@
           "settings": "Settings",
           "edit_buttons": "Change the number of buttons of a switch",
           "associate": "Link a switch's buttons to lights",
-          "edit_kind": "Change a light's type"
+          "light_settings": "Light settings (type, dimming mode, timer)"
         }
       },
       "add_device": {
@@ -98,17 +98,20 @@
           "channel_8": "Channel 8"
         }
       },
-      "edit_kind": {
-        "title": "Change a light's type",
+      "light_settings": {
+        "title": "Light settings",
+        "description": "Choose the light to set up. Its entity is kept.",
         "data": {
           "pid": "Light"
         }
       },
-      "edit_kind_type": {
+      "light_settings_form": {
         "title": "{name}",
-        "description": "A dimmer whose dimming mode is disabled (module setting) ignores brightness commands: declare it as an on/off module. The entity and its ID are kept.",
+        "description": "Describe the settings made on the module ({pid}): the integration cannot change them itself, it adapts its behaviour.\n\n- **Dimming mode** (dimmers only): untick it if you disabled it on the module; the light is then switched on with ON, without brightness control.\n- **Timer**: after each switch-on seen by the integration, it reads the state back when the delay is over to notice the switch-off.",
         "data": {
-          "kind": "Device type"
+          "kind": "Module type",
+          "dimming": "Dimming mode enabled",
+          "timer": "Module timer"
         }
       }
     },
@@ -138,6 +141,15 @@
         "3": "3 buttons (channels 2, 7 and 8)",
         "4": "4 buttons (channels 1, 3, 7 and 8)",
         "5": "5 buttons (channels 1, 3, 5, 7 and 8)"
+      }
+    },
+    "timer": {
+      "options": {
+        "0": "None",
+        "2": "2 minutes",
+        "5": "5 minutes",
+        "10": "10 minutes",
+        "30": "30 minutes"
       }
     }
   },

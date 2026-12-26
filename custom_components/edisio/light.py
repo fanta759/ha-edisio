@@ -9,7 +9,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import EdisioConfigEntry
-from .const import DOMAIN, KIND_DIMMER, LIGHT_KINDS
+from .const import DOMAIN, LIGHT_KINDS
 from .entity import device_info
 from .hub import DeviceConfig, EdisioHub, LightState
 from .pyedisio import EdisioError
@@ -37,7 +37,7 @@ class EdisioLight(LightEntity):
         self._hub = hub
         self._pid = device.pid
         self._device_name = device.name
-        self._dimmer = device.kind == KIND_DIMMER
+        self._dimmer = device.dimmable  # variateur au mode variateur coupé : allumé/éteint seulement
         self._attr_unique_id = device.pid
         mode = ColorMode.BRIGHTNESS if self._dimmer else ColorMode.ONOFF
         self._attr_supported_color_modes = {mode}

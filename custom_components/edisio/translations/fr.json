@@ -27,7 +27,7 @@
           "settings": "Réglages",
           "edit_buttons": "Modifier le nombre de boutons d'un interrupteur",
           "associate": "Associer les boutons d'un interrupteur à des lumières",
-          "edit_kind": "Modifier le type d'une lumière"
+          "light_settings": "Réglages d'une lumière (type, mode variateur, minuterie)"
         }
       },
       "add_device": {
@@ -98,17 +98,20 @@
           "channel_8": "Canal 8"
         }
       },
-      "edit_kind": {
-        "title": "Modifier le type d'une lumière",
+      "light_settings": {
+        "title": "Réglages d'une lumière",
+        "description": "Choisissez la lumière à régler. Son entité est conservée.",
         "data": {
           "pid": "Lumière"
         }
       },
-      "edit_kind_type": {
+      "light_settings_form": {
         "title": "{name}",
-        "description": "Un variateur dont le mode variateur est coupé (réglage du module) ignore les commandes de luminosité : déclarez-le comme module on/off. L'entité et son identifiant sont conservés.",
+        "description": "Indiquez les réglages faits sur le module ({pid}) : l'intégration ne peut pas les modifier elle-même, elle adapte son comportement.\n\n- **Mode variateur** (variateurs seulement) : décochez-le si vous l'avez coupé sur le module ; la lumière s'allume alors par ON, sans réglage de luminosité.\n- **Minuterie** : après chaque allumage vu par l'intégration, elle relit l'état à la fin du délai pour constater l'extinction.",
         "data": {
-          "kind": "Type d'appareil"
+          "kind": "Type de module",
+          "dimming": "Mode variateur actif",
+          "timer": "Minuterie du module"
         }
       }
     },
@@ -138,6 +141,15 @@
         "3": "3 boutons (canaux 2, 7 et 8)",
         "4": "4 boutons (canaux 1, 3, 7 et 8)",
         "5": "5 boutons (canaux 1, 3, 5, 7 et 8)"
+      }
+    },
+    "timer": {
+      "options": {
+        "0": "Aucune",
+        "2": "2 minutes",
+        "5": "5 minutes",
+        "10": "10 minutes",
+        "30": "30 minutes"
       }
     }
   },

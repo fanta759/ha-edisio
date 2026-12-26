@@ -24,6 +24,8 @@ from .const import (
     CONF_PORT,
     CONF_REMOVE,
     CONF_LINKS,
+    CONF_DIMMING,
+    CONF_TIMER,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
     KIND_DIMMER,
@@ -31,6 +33,7 @@ from .const import (
     LIGHT_KINDS,
     MAX_POLL_INTERVAL,
     MIN_POLL_INTERVAL,
+    TIMER_CHOICES,
 )
 from .hub import DEVICE_KIND_TO_CONFIG_KIND, DeviceConfig, EdisioHub
 from .pyedisio import (
@@ -180,7 +183,7 @@ class EdisioOptionsFlow(OptionsFlow):
             if self._lights():
                 menu.append("associate")
         if self._lights():
-            menu.append("edit_kind")
+            menu.append("light_settings")
         menu += ["remove_device", "settings"]
         return self.async_show_menu(step_id="init", menu_options=menu)
 
@@ -331,18 +334,18 @@ class EdisioOptionsFlow(OptionsFlow):
             description_placeholders={"name": current["name"], "pid": current["pid"]},
         )
 
-    # --- type d'une lumière (variateur ou module on/off) ---------------------
+    # --- réglages d'une lumière (type, mode variateur, minuterie) -------------
 
-    async def async_step_edit_kind(
+    async def async_step_light_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Choix de la lumière dont on change le type ; son entité est conservée."""
+        """Choix de la lumière à régler ; son entité est conservée."""
         lights = self._lights()
         if not lights:
             return self.async_abort(reason="no_lights")
         if user_input is not None:
             self._pid = user_input[CONF_PID]
-            return await self.async_step_edit_kind_type()
+            return await self.async_step_light_settings_form()
         schema = vol.Schema(
             {
                 vol.Required(CONF_PID): selector.SelectSelector(
@@ -353,11 +356,12 @@ class EdisioOptionsFlow(OptionsFlow):
                 )
             }
         )
-        return self.async_show_form(step_id="edit_kind", data_schema=schema)
+        return self.async_show_form(step_id="light_settings", data_schema=schema)
 
-    async def async_step_edit_kind_type(
+    async def async_step_light_settings_form(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        """Réglages faits sur le module, décrits à l'intégration (elle ne peut pas les écrire)."""
         devices = self._devices()
         current = next(
             (d for d in devices if d["pid"] == self._pid and d["kind"] in LIGHT_KINDS), None
@@ -366,20 +370,31 @@ class EdisioOptionsFlow(OptionsFlow):
             return self.async_abort(reason="no_lights")
         if user_input is not None:
             current[CONF_KIND] = user_input[CONF_KIND]
+            current[CONF_DIMMING] = bool(user_input.get(CONF_DIMMING, True))
+            current[CONF_TIMER] = int(user_input.get(CONF_TIMER, "0"))
             return self._save(**{CONF_DEVICES: devices})
+        config = DeviceConfig.from_dict(current)
         schema = vol.Schema(
             {
-                vol.Required(CONF_KIND, default=current[CONF_KIND]): selector.SelectSelector(
+                vol.Required(CONF_KIND, default=config.kind): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=list(LIGHT_KINDS),
                         translation_key="kind",
                         mode=selector.SelectSelectorMode.LIST,
                     )
-                )
+                ),
+                vol.Required(CONF_DIMMING, default=config.dimming): selector.BooleanSelector(),
+                vol.Required(CONF_TIMER, default=str(config.timer)): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[str(t) for t in TIMER_CHOICES],
+                        translation_key="timer",
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
             }
         )
         return self.async_show_form(
-            step_id="edit_kind_type",
+            step_id="light_settings_form",
             data_schema=schema,
             description_placeholders={"name": current["name"], "pid": current["pid"]},
         )

@@ -66,6 +66,14 @@ class DeviceConfig:
     buttons: int = 0  # nombre de boutons utilisables, 1 à 5 (interrupteurs seulement)
     # lumières commandées par chaque bouton (canal → identifiants), relues après un appui
     links: tuple[tuple[int, tuple[str, ...]], ...] = ()
+    # réglages faits sur le module (lumières) : mode variateur (variateurs) et minuterie (minutes)
+    dimming: bool = True
+    timer: int = 0
+
+    @property
+    def dimmable(self) -> bool:
+        """Variateur dont le mode variateur est actif : réglage de luminosité possible."""
+        return self.kind == KIND_DIMMER and self.dimming
 
     @classmethod
     def from_dict(cls, data: dict) -> "DeviceConfig":
@@ -76,6 +84,8 @@ class DeviceConfig:
             channels=tuple(sorted(int(c) for c in data.get("channels", []))),
             buttons=int(data.get("buttons", 0)),
             links=_parse_links(data),
+            dimming=bool(data.get("dimming", True)),
+            timer=int(data.get("timer", 0)),
         )
 
     def targets_for(self, channel: int) -> tuple[str, ...]:
@@ -83,7 +93,7 @@ class DeviceConfig:
         return dict(self.links).get(channel, ())
 
     def as_dict(self) -> dict:
-        return {
+        data = {
             "pid": self.pid,
             "name": self.name,
             "kind": self.kind,
@@ -91,6 +101,9 @@ class DeviceConfig:
             "buttons": self.buttons,
             "links": {str(ch): list(pids) for ch, pids in self.links},
         }
+        if self.kind in LIGHT_KINDS:
+            data.update(dimming=self.dimming, timer=self.timer)
+        return data
 
 
 def _parse_links(data: dict) -> tuple[tuple[int, tuple[str, ...]], ...]:
@@ -135,6 +148,10 @@ class _Expectation:
 
 ButtonListener = Callable[[str, int, str, dict], None]
 
+TIMER_MARGIN = 10.0  # s ajoutées à la minuterie avant de relire (2 min mesurées ≈ 121 s)
+TIMER_RECHECK = 60.0  # s : lumière encore allumée à la relecture, nouvel essai plus tard
+TIMER_RECHECKS = 3
+
 
 class EdisioHub:
     def __init__(
@@ -152,13 +169,19 @@ class EdisioHub:
         frozen_after: int = 3,
         watchdog_interval: float = 900.0,
         watchdog_tick: float = 60.0,
+        timer_margin: float = TIMER_MARGIN,
+        timer_recheck: float = TIMER_RECHECK,
+        timer_rechecks: int = TIMER_RECHECKS,
+        timer_unit: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """
         poll_interval     : interrogation périodique de toutes les lumières (0 : désactivée) ;
         frozen_after      : envois consécutifs sans ACK (renvois compris) qui signalent une clé figée ;
         watchdog_interval : sans interrogation périodique, contrôle de la clé (une interrogation)
-                            quand rien n'a été émis depuis ce délai.
+                            quand rien n'a été émis depuis ce délai ;
+        timer_*           : relecture d'une lumière à minuterie, `timer_margin` s après la fin
+                            du délai, puis jusqu'à `timer_rechecks` fois toutes les `timer_recheck` s.
         """
         self.client = client
         self.devices: dict[str, DeviceConfig] = {d.pid: d for d in devices}
@@ -182,6 +205,10 @@ class EdisioHub:
         self._frozen_after = frozen_after
         self._watchdog_interval = watchdog_interval
         self._watchdog_tick = watchdog_tick
+        self._timer_margin = timer_margin
+        self._timer_recheck = timer_recheck
+        self._timer_rechecks = timer_rechecks
+        self._timer_unit = timer_unit  # secondes par minute de minuterie (réduit dans les tests)
         self._last_exchange = clock()
         self._pending_refresh: set[str] = set()
         self._expected: dict[str, _Expectation] = {}
@@ -192,7 +219,6 @@ class EdisioHub:
         self._channel_listeners: list[Callable[[str, int], None]] = []
         self._battery_listeners: dict[str, list[Callable[[int], None]]] = {}
         self._refresh_lock = asyncio.Lock()
-        self.test_lock = asyncio.Lock()  # un seul test de diagnostic à la fois
         self._timers: dict[object, asyncio.TimerHandle] = {}
         self._tasks: set[asyncio.Task] = set()
         self._poll_task: asyncio.Task | None = None
@@ -266,12 +292,12 @@ class EdisioHub:
     async def async_turn_on(self, pid: str, brightness: int | None = None) -> None:
         device = self.devices[pid]
         state = self.states[pid]
-        if device.kind == KIND_DIMMER and brightness is not None and brightness <= 0:
+        if device.dimmable and brightness is not None and brightness <= 0:
             await self.async_turn_off(pid)
             return
         previous = (state.is_on, state.brightness)
         try:
-            if device.kind == KIND_DIMMER:
+            if device.dimmable:
                 step = levels.step_from_brightness(brightness) if brightness is not None else state.step
                 if step is None:
                     # Niveau mémorisé inconnu : un ON passerait un variateur déjà allumé à 100 %,
@@ -307,6 +333,7 @@ class EdisioHub:
         self._check_dongle()
         _LOGGER.debug("%s : %s envoyé (ACK à l'essai %d)", device.name, action, attempts)
         self._expect(pid, expectation)
+        self._start_timer_check(pid)
 
     async def async_turn_off(self, pid: str) -> None:
         state = self.states[pid]
@@ -324,6 +351,7 @@ class EdisioHub:
         self._check_dongle()
         _LOGGER.debug("%s : OFF envoyé (ACK à l'essai %d)", self.devices[pid].name, attempts)
         self._expect(pid, _Expectation(False, None, self._command_retries))
+        self._cancel(("timer", pid))
 
     # --- vérification des commandes ---------------------------------------
 
@@ -466,15 +494,20 @@ class EdisioHub:
         state = self.states.get(status.pid)
         if device is None or state is None:
             return
+        was_on = state.is_on
         if isinstance(status, DimmerStatus):
             state.is_on = status.is_on
-            if device.kind == KIND_DIMMER:
+            if device.dimmable:
                 state.brightness = status.brightness
                 state.step = status.step
         elif isinstance(status, OnOffStatus):
             state.is_on = status.is_on
         else:
             return
+        if not state.is_on:
+            self._cancel(("timer", status.pid))
+        elif not was_on:
+            self._start_timer_check(status.pid)  # allumée autrement (bouton, au démarrage…)
         state.available = True
         state.failures = 0
         state.updated = self._clock()
@@ -593,6 +626,40 @@ class EdisioHub:
             self._spawn(factory())
 
         self._timers[key] = asyncio.get_running_loop().call_later(delay, fire)
+
+    def _cancel(self, key: object) -> None:
+        handle = self._timers.pop(key, None)
+        if handle is not None:
+            handle.cancel()
+
+    # --- minuterie des modules ----------------------------------------------
+
+    def _start_timer_check(self, pid: str) -> None:
+        """Lumière allumée avec une minuterie réglée sur le module : relire son état à la fin du
+        délai pour voir l'extinction, sans interrogation périodique."""
+        timer = self.devices[pid].timer
+        if timer <= 0:
+            return
+        self._schedule(
+            ("timer", pid),
+            timer * self._timer_unit + self._timer_margin,
+            lambda: self._timer_check(pid, self._timer_rechecks),
+        )
+
+    async def _timer_check(self, pid: str, rechecks_left: int) -> None:
+        async with self._refresh_lock:
+            read = await self.async_refresh(pid)
+        state = self.states[pid]
+        if read and not state.is_on:
+            _LOGGER.debug("%s : éteinte par sa minuterie", self.devices[pid].name)
+            return
+        if rechecks_left > 0:
+            # encore allumée (minuterie relancée par un appui ?) ou pas de réponse : plus tard
+            self._schedule(
+                ("timer", pid),
+                self._timer_recheck,
+                lambda: self._timer_check(pid, rechecks_left - 1),
+            )
 
     def _schedule_refresh_for(self, switch: DeviceConfig, channel: int, delay: float) -> None:
         """Relit les lumières associées au bouton ; aucune s'il n'a pas d'association."""

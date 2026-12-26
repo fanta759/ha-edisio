@@ -10,6 +10,8 @@ CONF_KIND = "kind"
 CONF_REMOVE = "remove"
 CONF_BUTTONS = "buttons"
 CONF_LINKS = "links"
+CONF_DIMMING = "dimming"
+CONF_TIMER = "timer"
 
 DEFAULT_POLL_INTERVAL = 60  # secondes
 TX_GUARD = 0.3  # silence (s) imposé après une réception avant d'émettre une trame
@@ -22,6 +24,8 @@ KIND_ON_OFF = "on_off"  # module on/off (ED-LI-02, MID 0x06)
 KIND_SWITCH = "switch"  # interrupteur sans fil (boutons, MID 0x01)
 
 LIGHT_KINDS = (KIND_DIMMER, KIND_ON_OFF)
+# Minuterie réglée sur le module (minutes ; 0 : aucune). Constaté : « 2 min » ≈ 121 s.
+TIMER_CHOICES = (0, 2, 5, 10, 30)
 ALL_KINDS = (KIND_DIMMER, KIND_ON_OFF, KIND_SWITCH)
 
 # Types d'événements des boutons ; l'attribut "action" précise le détail

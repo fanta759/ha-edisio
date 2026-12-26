@@ -82,10 +82,16 @@ ou `null`).
   interrogation préalable) et sans risque de saut à 100 %. Si le niveau mémorisé est inconnu, elle
   vérifie l'état avant d'envoyer ON. Les 65 niveaux réels du module sont respectés (luminosité
   Home Assistant convertie en pas de 1/64).
-* **Variateur dont le mode variateur est coupé** (réglage avancé du module) : il ignore les
-  commandes de niveau. Déclarez-le comme **module on/off** (*Configurer → Modifier le type d'une
-  lumière*, l'entité est conservée) : l'intégration l'allume alors par ON et lit toujours son état
-  (le module répond en variateur, ce que la bibliothèque accepte).
+* **Réglages d'une lumière** (*Configurer → Réglages d'une lumière*) : l'intégration ne peut pas
+  modifier les réglages d'un module, mais on lui indique ceux faits sur le module ; l'entité est
+  conservée.
+  * **Mode variateur** : un variateur dont le mode variateur est coupé ignore les commandes de
+    niveau. Décochez « Mode variateur actif » : il s'allume alors par ON, sans réglage de luminosité.
+  * **Minuterie** (aucune, 2, 5, 10 ou 30 min) : après chaque allumage vu par l'intégration (commande
+    depuis Home Assistant, bouton associé, lecture qui le trouve allumé), elle relit l'état à la fin
+    du délai (+ 10 s) pour constater l'extinction ; si la lumière est encore allumée (minuterie
+    relancée ?), elle relit jusqu'à 3 fois, une fois par minute. Un allumage par un bouton non
+    associé n'est pas vu. Durée mesurée : « 2 min » ≈ 121 s ; les autres durées ne sont pas mesurées.
 * **Réactivité** : l'état affiché change dès que vous cliquez, avant même l'envoi radio ; il est
   rétabli si la commande échoue. La clé accuse réception 85 à 100 ms après l'envoi.
 * **Boutons** : l'événement a pour type `toggle`, `on`, `off`, `hold_start` ou `hold_end`, et

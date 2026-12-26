@@ -13,7 +13,7 @@ from sim import ACK, DIMMER, ON_OFF, SWITCH, FakeClock, FakeDongle, SimModule, w
 
 class HubTests(unittest.IsolatedAsyncioTestCase):
     async def make(self, modules=None, *, hub_clock=None, client_clock=None, poll_interval=1000,
-                   switch_links=(), **hub_kwargs):
+                   switch_links=(), light_options=None, **hub_kwargs):
         modules = modules if modules is not None else [
             SimModule(DIMMER, KIND_DIMMER, on=False, step=32),
             SimModule(ON_OFF, KIND_ON_OFF, on=False),
@@ -25,8 +25,9 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
             client_args["clock"] = client_clock
         self.client = EdisioClient(self.dongle.reader, self.dongle, **client_args)
         await self.client.start()
-        devices = [DeviceConfig(DIMMER, "Salon", KIND_DIMMER),
-                   DeviceConfig(ON_OFF, "Couloir", KIND_ON_OFF),
+        light_options = light_options or {}
+        devices = [DeviceConfig(DIMMER, "Salon", KIND_DIMMER, **light_options.get(DIMMER, {})),
+                   DeviceConfig(ON_OFF, "Couloir", KIND_ON_OFF, **light_options.get(ON_OFF, {})),
                    DeviceConfig(SWITCH, "Interrupteur", KIND_SWITCH, links=tuple(switch_links))]
         options = dict(poll_interval=poll_interval, refresh_delay=0.05, button_refresh_delay=0.05,
                        hold_refresh_delay=0.05)
@@ -154,6 +155,65 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.dongle.commands(0x01, DIMMER)), 1)
         self.assertEqual(self.dongle.commands(0x04, DIMMER), [])
         await wait_until(lambda: hub.states[DIMMER].is_on and not hub._expected)
+
+    async def test_dimmer_with_dimming_disabled_is_switched_with_on(self):
+        hub = await self.make([SimModule(DIMMER, KIND_DIMMER, on=False, step=10),
+                               SimModule(ON_OFF, KIND_ON_OFF, on=False)],
+                              light_options={DIMMER: {"dimming": False}})
+        await self.settle()
+        self.assertFalse(hub.devices[DIMMER].dimmable)
+        self.assertIsNone(hub.states[DIMMER].brightness)  # niveau lu ignoré
+        await hub.async_turn_on(DIMMER, 128)
+        self.assertEqual(len(self.dongle.commands(0x01, DIMMER)), 1)
+        self.assertEqual(self.dongle.commands(0x04, DIMMER), [])
+        await wait_until(lambda: hub.states[DIMMER].is_on and not hub._expected)
+
+    async def test_timer_light_is_read_back_after_its_delay(self):
+        hub = await self.make(light_options={ON_OFF: {"timer": 2}},
+                              timer_unit=0.1, timer_margin=0.05, timer_recheck=0.1)
+        await self.settle()
+        await hub.async_turn_on(ON_OFF)
+        await wait_until(lambda: not hub._expected)
+        self.modules[ON_OFF].on = False  # la minuterie du module l'éteint
+        queries = len(self.dongle.commands(0x20, ON_OFF))
+        await wait_until(lambda: hub.states[ON_OFF].is_on is False, timeout=2)
+        self.assertEqual(len(self.dongle.commands(0x20, ON_OFF)), queries + 1)
+        await asyncio.sleep(0.4)
+        self.assertEqual(len(self.dongle.commands(0x20, ON_OFF)), queries + 1)  # plus rien ensuite
+
+    async def test_timer_rechecks_a_light_still_on_a_few_times(self):
+        hub = await self.make(light_options={ON_OFF: {"timer": 2}},
+                              timer_unit=0.05, timer_margin=0, timer_recheck=0.05, timer_rechecks=2)
+        await self.settle()
+        await hub.async_turn_on(ON_OFF)
+        await wait_until(lambda: not hub._expected)
+        queries = len(self.dongle.commands(0x20, ON_OFF))
+        await asyncio.sleep(0.8)
+        self.assertEqual(len(self.dongle.commands(0x20, ON_OFF)), queries + 3)  # 1 + 2 nouveaux essais
+
+    async def test_timer_check_starts_when_a_read_finds_the_light_on(self):
+        hub = await self.make(light_options={ON_OFF: {"timer": 2}}, timer_unit=0.1, timer_margin=0)
+        await self.settle()
+        self.assertNotIn(("timer", ON_OFF), hub._timers)
+        self.modules[ON_OFF].on = True  # allumée par un bouton
+        await hub.async_refresh(ON_OFF)
+        self.assertIn(("timer", ON_OFF), hub._timers)
+        await hub.async_turn_off(ON_OFF)
+        self.assertNotIn(("timer", ON_OFF), hub._timers)  # éteinte : plus de relecture prévue
+
+    async def test_no_timer_check_without_timer(self):
+        hub = await self.make()
+        await self.settle()
+        await hub.async_turn_on(ON_OFF)
+        self.assertNotIn(("timer", ON_OFF), hub._timers)
+
+    async def test_light_settings_round_trip(self):
+        config = DeviceConfig.from_dict({"pid": DIMMER, "name": "Salon", "kind": "dimmer",
+                                         "dimming": False, "timer": 5})
+        self.assertEqual((config.dimming, config.timer, config.dimmable), (False, 5, False))
+        self.assertEqual(DeviceConfig.from_dict(config.as_dict()), config)
+        old = DeviceConfig.from_dict({"pid": DIMMER, "name": "Salon", "kind": "dimmer"})
+        self.assertEqual((old.dimming, old.timer, old.dimmable), (True, 0, True))
 
     async def test_on_off_light_ignores_brightness(self):
         hub = await self.make()

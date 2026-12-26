@@ -117,7 +117,7 @@ def install():
     _module("homeassistant.helpers.selector",
             SelectSelector=_Config, SelectSelectorConfig=_Config, SelectOptionDict=dict,
             SelectSelectorMode=enum.Enum("SelectSelectorMode", "DROPDOWN LIST"),
-            NumberSelector=_Config, NumberSelectorConfig=_Config,
+            NumberSelector=_Config, NumberSelectorConfig=_Config, BooleanSelector=_Config,
             NumberSelectorMode=enum.Enum("NumberSelectorMode", "BOX SLIDER"))
     issues = _module("homeassistant.helpers.issue_registry", created={},
                      IssueSeverity=enum.Enum("IssueSeverity", {"ERROR": "error", "WARNING": "warning"}))

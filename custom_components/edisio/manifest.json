@@ -8,7 +8,7 @@
   "dependencies": [],
   "documentation": "https://github.com/fanta759/ha-edisio",
   "integration_type": "hub",
-  "iot_class": "local_push",
+  "iot_class": "local_polling",
   "issue_tracker": "https://github.com/fanta759/ha-edisio/issues",
   "loggers": [
     "custom_components.edisio",

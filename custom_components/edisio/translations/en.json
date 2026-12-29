@@ -30,13 +30,6 @@
           "light_settings": "Light settings (type, dimming mode, timer)"
         }
       },
-      "add_device": {
-        "title": "Add a device",
-        "description": "{count} device(s) heard and not configured yet. To make some appear, press the \"R\" button on a module or a button on a switch, then reopen this window. You can also type the identifier (8 hexadecimal characters).",
-        "data": {
-          "pid": "Device identifier"
-        }
-      },
       "add_device_details": {
         "title": "Device {pid}",
         "data": {
@@ -113,6 +106,35 @@
           "dimming": "Dimming mode enabled",
           "timer": "Module timer"
         }
+      },
+      "add_device": {
+        "title": "Add a device",
+        "description": "How should the device be found?",
+        "menu_options": {
+          "add_device_listen": "Detect it: press \"R\" on the module or a button on the switch",
+          "add_device_manual": "Type its identifier"
+        }
+      },
+      "add_device_manual": {
+        "title": "Add a device",
+        "description": "Device identifier: 8 hexadecimal characters.",
+        "data": {
+          "pid": "Device identifier"
+        }
+      },
+      "add_device_nothing": {
+        "title": "Add a device",
+        "description": "No new device heard within {seconds} s. Check that the device is not already configured and is within range of the dongle, then submit to listen again."
+      },
+      "add_device_pick": {
+        "title": "Add a device",
+        "description": "Several devices were heard while listening: choose the one to add.",
+        "data": {
+          "pid": "Device"
+        }
+      },
+      "add_device_listen": {
+        "title": "Add a device"
       }
     },
     "error": {
@@ -124,6 +146,9 @@
       "no_devices": "No device to remove.",
       "no_switches": "No switch configured.",
       "no_lights": "No light configured."
+    },
+    "progress": {
+      "listen": "Now press the \"R\" button on the module or a button on the switch to add. Listening for {seconds} s; only devices heard now are offered."
     }
   },
   "selector": {

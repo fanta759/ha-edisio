@@ -150,6 +150,9 @@ class FakeHass:
         self.pending.append(task)
         return task
 
+    def async_create_task(self, coro):
+        return asyncio.get_running_loop().create_task(coro)
+
     async def async_add_executor_job(self, func, *args):
         return func(*args)
 
@@ -421,6 +424,70 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["data"]["poll_interval"], 90)
         self.assertEqual(len(result["data"]["devices"]), 3)
 
+    async def listening_hub(self):
+        dongle = FakeDongle([])
+        from custom_components.edisio.pyedisio import EdisioClient
+        from custom_components.edisio.hub import EdisioHub
+        client = EdisioClient(dongle.reader, dongle)
+        await client.start()
+        hub = EdisioHub(client, [])
+        await hub.async_start()
+        self.addAsyncCleanup(client.close)
+        self.addAsyncCleanup(hub.async_stop)
+        originals = (config_flow.LISTEN_TIMEOUT, config_flow.LISTEN_GRACE)
+        config_flow.LISTEN_TIMEOUT, config_flow.LISTEN_GRACE = 0.6, 0.05
+
+        def restore():
+            config_flow.LISTEN_TIMEOUT, config_flow.LISTEN_GRACE = originals
+
+        self.addCleanup(restore)
+        return dongle, hub
+
+    async def test_listening_offers_only_devices_heard_while_open(self):
+        dongle, hub = await self.listening_hub()
+        dongle.reader.feed_data(Frame("11223344", 3, 1, 28, 1, 0, 0x03).to_bytes())  # avant l'écoute
+        await asyncio.sleep(0.05)
+        flow = self.options_flow(hub)
+        progress = await flow.async_step_add_device_listen()
+        self.assertEqual((progress["type"], progress["progress_action"]), ("progress", "listen"))
+        await asyncio.sleep(0.15)
+        dongle.reader.feed_data(Frame("99887766", 5, 1, 28, 1, 0, 0x03).to_bytes())  # pendant
+        await flow._listen_task
+        done = await flow.async_step_add_device_listen()
+        self.assertEqual(done, {"type": "progress_done", "next_step_id": "add_device_details"})
+        self.assertEqual(flow._pid, "99887766")
+
+    async def test_listening_without_new_device_offers_to_retry(self):
+        dongle, hub = await self.listening_hub()
+        dongle.reader.feed_data(Frame("11223344", 3, 1, 28, 1, 0, 0x03).to_bytes())
+        await asyncio.sleep(0.05)
+        flow = self.options_flow(hub)
+        await flow.async_step_add_device_listen()
+        await flow._listen_task  # l'appareil entendu avant l'écoute n'est pas proposé
+        done = await flow.async_step_add_device_listen()
+        self.assertEqual(done["next_step_id"], "add_device_nothing")
+        again = await flow.async_step_add_device_nothing({})
+        self.assertEqual(again["type"], "progress")
+        await flow._listen_task
+
+    async def test_several_devices_heard_while_listening_are_offered(self):
+        dongle, hub = await self.listening_hub()
+        flow = self.options_flow(hub)
+        await flow.async_step_add_device_listen()
+        await asyncio.sleep(0.15)
+        dongle.reader.feed_data(Frame("99887766", 5, 1, 28, 1, 0, 0x03).to_bytes()
+                                + Frame("11223344", 3, 1, 28, 1, 0, 0x03).to_bytes())
+        await flow._listen_task
+        self.assertEqual((await flow.async_step_add_device_listen())["next_step_id"], "add_device_pick")
+        pick = await flow.async_step_add_device_pick()
+        self.assertEqual(pick["step_id"], "add_device_pick")
+        details = await flow.async_step_add_device_pick({"pid": "11223344"})
+        self.assertEqual((details["step_id"], flow._pid), ("add_device_details", "11223344"))
+
+    async def test_add_device_without_hub_goes_to_manual_entry(self):
+        flow = self.options_flow()
+        self.assertEqual((await flow.async_step_add_device())["step_id"], "add_device_manual")
+
     async def test_add_device_with_heard_switch(self):
         dongle = FakeDongle([])
         from custom_components.edisio.pyedisio import EdisioClient
@@ -435,13 +502,13 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.05)
 
         flow = self.options_flow(hub)
-        form = await flow.async_step_add_device()
-        self.assertEqual(form["description_placeholders"], {"count": "1"})
-        bad = await flow.async_step_add_device({"pid": "xyz"})
+        menu = await flow.async_step_add_device()
+        self.assertEqual(menu["menu_options"], ["add_device_listen", "add_device_manual"])
+        bad = await flow.async_step_add_device_manual({"pid": "xyz"})
         self.assertEqual(bad["errors"], {"pid": "invalid_pid"})
-        dup = await flow.async_step_add_device({"pid": DIMMER.lower()})
+        dup = await flow.async_step_add_device_manual({"pid": DIMMER.lower()})
         self.assertEqual(dup["errors"], {"pid": "already_configured"})
-        details = await flow.async_step_add_device({"pid": "99-88-77-66"})
+        details = await flow.async_step_add_device_manual({"pid": "99-88-77-66"})
         self.assertEqual(details["step_id"], "add_device_details")
         buttons = await flow.async_step_add_device_details({"name": " Chambre ", "kind": "switch"})
         self.assertEqual(buttons["step_id"], "add_switch_buttons")
@@ -468,20 +535,20 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
             dongle.reader.feed_data(Frame("99887766", channel, 1, 28, 1, 0, 0x03).to_bytes())
             await asyncio.sleep(0.02)
         flow = self.options_flow(hub)
-        await flow.async_step_add_device({"pid": "99887766"})
+        await flow.async_step_add_device_manual({"pid": "99887766"})
         form = await flow.async_step_add_device_details({"name": "Entrée", "kind": "switch"})
         # canaux 7 et 8 entendus : le plus petit interrupteur qui les a tous deux a 3 boutons
         self.assertEqual(list(form["data_schema"])[0].default, "3")
 
     async def test_default_button_count_without_heard_channels(self):
         flow = self.options_flow()
-        await flow.async_step_add_device({"pid": "11223344"})
+        await flow.async_step_add_device_manual({"pid": "11223344"})
         form = await flow.async_step_add_device_details({"name": "Chambre", "kind": "switch"})
         self.assertEqual(list(form["data_schema"])[0].default, "2")
 
     async def test_non_switch_device_is_saved_directly(self):
         flow = self.options_flow()
-        await flow.async_step_add_device({"pid": "11223344"})
+        await flow.async_step_add_device_manual({"pid": "11223344"})
         done = await flow.async_step_add_device_details({"name": "Cuisine", "kind": "on_off"})
         self.assertEqual(done["data"]["devices"][-1],
                          {"pid": "11223344", "name": "Cuisine", "kind": "on_off", "channels": [], "buttons": 0, "links": {},

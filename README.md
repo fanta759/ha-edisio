@@ -24,10 +24,13 @@ pas publiée sur PyPI).
 
 ## Ajouter des appareils
 
-*edisio → Configurer → Ajouter un appareil.* Les modules ne se déclarent pas seuls : appuyez sur
-le bouton **« R »** d'un module, ou sur un bouton d'un interrupteur, puis rouvrez la fenêtre.
-L'appareil entendu apparaît dans la liste (son type est reconnu), il ne reste qu'à lui donner
-un nom. On peut aussi saisir l'identifiant (8 caractères hexadécimaux) à la main.
+*edisio → Configurer → Ajouter un appareil*, puis :
+
+* **Le détecter** : l'intégration écoute pendant 60 s ; appuyez sur le bouton **« R »** du module,
+  ou sur un bouton de l'interrupteur. Seuls les appareils non configurés entendus **pendant
+  l'écoute** sont proposés (si plusieurs l'ont été, on choisit). Le type est reconnu, il ne reste
+  qu'à donner un nom.
+* **Saisir son identifiant** (8 caractères hexadécimaux).
 
 | Type | Modèles vus | Entités |
 |---|---|---|

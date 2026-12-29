@@ -279,10 +279,18 @@ class EdisioHub:
         self._battery_listeners.setdefault(pid, []).append(callback)
         return lambda: self._battery_listeners.get(pid, []).remove(callback)
 
-    def heard_unconfigured(self) -> list[HeardDevice]:
-        """Appareils entendus et pas encore configurés, le plus récent d'abord."""
+    def now(self) -> float:
+        """Horloge du hub (celle de `HeardDevice.last_seen`)."""
+        return self._clock()
+
+    def heard_unconfigured(self, since: float | None = None) -> list[HeardDevice]:
+        """Appareils entendus (depuis `since`, si donné) et pas encore configurés, le plus
+        récent d'abord."""
         return sorted(
-            (h for pid, h in self.heard.items() if pid not in self.devices),
+            (
+                h for pid, h in self.heard.items()
+                if pid not in self.devices and (since is None or h.last_seen >= since)
+            ),
             key=lambda h: h.last_seen,
             reverse=True,
         )

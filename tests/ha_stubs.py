@@ -53,6 +53,12 @@ class _Flow:
     def async_show_menu(self, **kw):
         return {"type": "menu", **kw}
 
+    def async_show_progress(self, **kw):
+        return {"type": "progress", **kw}
+
+    def async_show_progress_done(self, **kw):
+        return {"type": "progress_done", **kw}
+
     def async_abort(self, **kw):
         return {"type": "abort", **kw}
 

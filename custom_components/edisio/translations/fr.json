@@ -30,13 +30,6 @@
           "light_settings": "Réglages d'une lumière (type, mode variateur, minuterie)"
         }
       },
-      "add_device": {
-        "title": "Ajouter un appareil",
-        "description": "{count} appareil(s) entendu(s) et pas encore configuré(s). Pour en voir apparaître, appuyez sur le bouton « R » d'un module ou sur un bouton d'un interrupteur, puis rouvrez cette fenêtre. Vous pouvez aussi saisir l'identifiant (8 caractères hexadécimaux).",
-        "data": {
-          "pid": "Identifiant de l'appareil"
-        }
-      },
       "add_device_details": {
         "title": "Appareil {pid}",
         "data": {
@@ -113,6 +106,35 @@
           "dimming": "Mode variateur actif",
           "timer": "Minuterie du module"
         }
+      },
+      "add_device": {
+        "title": "Ajouter un appareil",
+        "description": "Comment trouver l'appareil ?",
+        "menu_options": {
+          "add_device_listen": "Le détecter : appuyer sur « R » du module ou sur un bouton de l'interrupteur",
+          "add_device_manual": "Saisir son identifiant"
+        }
+      },
+      "add_device_manual": {
+        "title": "Ajouter un appareil",
+        "description": "Identifiant de l'appareil : 8 caractères hexadécimaux.",
+        "data": {
+          "pid": "Identifiant de l'appareil"
+        }
+      },
+      "add_device_nothing": {
+        "title": "Ajouter un appareil",
+        "description": "Aucun nouvel appareil entendu en {seconds} s. Vérifiez que l'appareil n'est pas déjà configuré et qu'il est à portée de la clé, puis validez pour écouter de nouveau."
+      },
+      "add_device_pick": {
+        "title": "Ajouter un appareil",
+        "description": "Plusieurs appareils ont été entendus pendant l'écoute : choisissez celui à ajouter.",
+        "data": {
+          "pid": "Appareil"
+        }
+      },
+      "add_device_listen": {
+        "title": "Ajouter un appareil"
       }
     },
     "error": {
@@ -124,6 +146,9 @@
       "no_devices": "Aucun appareil à supprimer.",
       "no_switches": "Aucun interrupteur configuré.",
       "no_lights": "Aucune lumière configurée."
+    },
+    "progress": {
+      "listen": "Appuyez maintenant sur le bouton « R » du module ou sur un bouton de l'interrupteur à ajouter. Écoute pendant {seconds} s ; seuls les appareils entendus maintenant sont proposés."
     }
   },
   "selector": {

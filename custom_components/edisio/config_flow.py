@@ -55,6 +55,22 @@ _KIND_LABELS = {
 }
 
 
+LISTEN_TIMEOUT = 60.0  # s : durée de l'écoute d'un nouvel appareil
+LISTEN_GRACE = 1.5  # s : après le premier appareil entendu, d'autres éventuels
+
+
+async def _wait_for_new_devices(hub: EdisioHub, since: float, tick: float = 0.1) -> list[str]:
+    """Identifiants des appareils non configurés entendus depuis `since` ; vide si aucun."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + LISTEN_TIMEOUT
+    while loop.time() < end:
+        if hub.heard_unconfigured(since):
+            await asyncio.sleep(LISTEN_GRACE)
+            break
+        await asyncio.sleep(tick)
+    return [h.pid for h in hub.heard_unconfigured(since)]
+
+
 def _list_serial_ports() -> list[str]:
     """Ports série présents : /dev/serial/by-id d'abord (noms stables), sinon pyserial."""
     base = "/dev/serial/by-id"
@@ -135,6 +151,8 @@ class EdisioOptionsFlow(OptionsFlow):
     def __init__(self) -> None:
         self._pid: str | None = None
         self._name: str = ""
+        self._listen_task: asyncio.Task | None = None
+        self._candidates: list[str] = []
 
     # --- utilitaires ------------------------------------------------------
 
@@ -190,9 +208,81 @@ class EdisioOptionsFlow(OptionsFlow):
     # --- ajout ------------------------------------------------------------
 
     async def async_step_add_device(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        errors: dict[str, str] = {}
+        """Détection (seuls les appareils entendus pendant l'écoute) ou saisie de l'identifiant."""
+        if self._hub() is None:
+            return await self.async_step_add_device_manual()
+        return self.async_show_menu(
+            step_id="add_device", menu_options=["add_device_listen", "add_device_manual"]
+        )
+
+    async def async_step_add_device_listen(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Écoute : attend qu'un appareil non configuré se manifeste (bouton « R », appui)."""
         hub = self._hub()
-        heard = hub.heard_unconfigured() if hub is not None else []
+        if hub is None:
+            return await self.async_step_add_device_manual()
+        if self._listen_task is None:
+            self._listen_task = self.hass.async_create_task(_wait_for_new_devices(hub, hub.now()))
+        if not self._listen_task.done():
+            return self.async_show_progress(
+                step_id="add_device_listen",
+                progress_action="listen",
+                progress_task=self._listen_task,
+                description_placeholders={"seconds": str(int(LISTEN_TIMEOUT))},
+            )
+        try:
+            self._candidates = self._listen_task.result()
+        except Exception:  # noqa: BLE001
+            self._candidates = []
+        self._listen_task = None
+        if not self._candidates:
+            return self.async_show_progress_done(next_step_id="add_device_nothing")
+        if len(self._candidates) == 1:
+            self._pid = self._candidates[0]
+            return self.async_show_progress_done(next_step_id="add_device_details")
+        return self.async_show_progress_done(next_step_id="add_device_pick")
+
+    async def async_step_add_device_nothing(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Rien entendu : valider relance l'écoute."""
+        if user_input is not None:
+            return await self.async_step_add_device_listen()
+        return self.async_show_form(
+            step_id="add_device_nothing",
+            data_schema=vol.Schema({}),
+            description_placeholders={"seconds": str(int(LISTEN_TIMEOUT))},
+        )
+
+    async def async_step_add_device_pick(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Plusieurs appareils entendus pendant l'écoute (rare) : choisir."""
+        if user_input is not None:
+            self._pid = user_input[CONF_PID]
+            return await self.async_step_add_device_details()
+        hub = self._hub()
+        labels = self._labels()
+        options = []
+        for pid in self._candidates:
+            item = hub.heard.get(pid) if hub is not None else None
+            kind = DEVICE_KIND_TO_CONFIG_KIND.get(item.kind, "unknown") if item else "unknown"
+            extra = f" ({', '.join(str(c) for c in sorted(item.channels))})" if item and item.channels else ""
+            options.append(selector.SelectOptionDict(value=pid, label=f"{pid} — {labels[kind]}{extra}"))
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PID): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=options, mode=selector.SelectSelectorMode.LIST)
+                )
+            }
+        )
+        return self.async_show_form(step_id="add_device_pick", data_schema=schema)
+
+    async def async_step_add_device_manual(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
             try:
                 pid = normalize_pid(user_input[CONF_PID])
@@ -204,31 +294,11 @@ class EdisioOptionsFlow(OptionsFlow):
                 else:
                     self._pid = pid
                     return await self.async_step_add_device_details()
-
-        labels = self._labels()
-        options = []
-        for item in heard:
-            kind = DEVICE_KIND_TO_CONFIG_KIND.get(item.kind, "unknown")
-            extra = f" ({', '.join(str(c) for c in sorted(item.channels))})" if item.channels else ""
-            options.append(
-                selector.SelectOptionDict(value=item.pid, label=f"{item.pid} — {labels[kind]}{extra}")
-            )
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_PID): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=options,
-                        custom_value=True,
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                )
-            }
-        )
+        schema = vol.Schema({vol.Required(CONF_PID): str})
         return self.async_show_form(
-            step_id="add_device",
+            step_id="add_device_manual",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
-            description_placeholders={"count": str(len(heard))},
         )
 
     async def async_step_add_device_details(

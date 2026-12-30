@@ -59,9 +59,6 @@ class FakeDeviceRegistry:
             self.by_ident[ident] = type("DeviceEntry", (), {"id": f"device-{len(self.by_ident) + 1}"})()
         return self.by_ident[ident]
 
-    def async_get_device(self, identifiers):
-        return self.by_ident.get(next(iter(identifiers)))
-
     def async_update_device(self, device_id, **kw):
         self.areas[device_id] = kw["area_id"]
 
@@ -248,7 +245,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         devices[2]["area"] = "area_supprimee"
         self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
         await asyncio.gather(*self.hass.pending)
-        couloir = self.registry.async_get_device({("ha_edisio", ON_OFF)})
+        couloir = self.registry.by_ident[("ha_edisio", ON_OFF)]
         self.assertEqual(self.registry.areas, {couloir.id: "area_cuisine"})  # pièce inconnue ignorée
         # retirée de la configuration : un changement fait ensuite dans HA n'est pas écrasé
         self.assertFalse(any("area" in d for d in self.entry.options["devices"]))

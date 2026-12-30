@@ -310,6 +310,10 @@ def _register_devices(
         name="Clé USB edisio",
         model="Clé USB",
     )
+    pending = {
+        d["pid"]: d[CONF_AREA] for d in entry.options.get(CONF_DEVICES, []) if d.get(CONF_AREA)
+    }
+    areas = ar.async_get(hass) if pending else None
     for device in devices:
         details = {
             "config_entry_id": entry.entry_id,
@@ -320,11 +324,29 @@ def _register_devices(
             "serial_number": device.pid,
         }
         try:
-            registry.async_get_or_create(**details, via_device_id=dongle.id)
+            device_entry = registry.async_get_or_create(**details, via_device_id=dongle.id)
         except TypeError:  # Home Assistant ancien : seul le paramètre via_device existe
-            registry.async_get_or_create(**details, via_device=(DOMAIN, entry.entry_id))
+            device_entry = registry.async_get_or_create(**details, via_device=(DOMAIN, entry.entry_id))
+        if (area_id := pending.get(device.pid)) is not None:
+            # pièce choisie à l'ajout : avant la création des entités, dont l'identifiant
+            # commence alors par le nom de la pièce
+            if areas.async_get_area(area_id) is None:
+                _LOGGER.warning("pièce choisie pour %s introuvable : appareil laissé sans pièce", device.pid)
+            else:
+                registry.async_update_device(device_entry.id, area_id=area_id)
 
-    _apply_new_device_areas(hass, entry, registry)
+    if pending:
+        # une seule fois : un changement fait ensuite dans Home Assistant n'est jamais écrasé
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                **entry.options,
+                CONF_DEVICES: [
+                    {k: v for k, v in d.items() if k != CONF_AREA}
+                    for d in entry.options.get(CONF_DEVICES, [])
+                ],
+            },
+        )
 
     keep = {d.pid for d in devices} | {entry.entry_id}
     for device_entry in dr.async_entries_for_config_entry(registry, entry.entry_id):
@@ -378,29 +400,3 @@ def _persist_channel(hass: HomeAssistant, entry: EdisioConfigEntry, pid: str, ch
                 entry, options={**entry.options, CONF_DEVICES: devices}
             )
             return
-
-
-def _apply_new_device_areas(
-    hass: HomeAssistant, entry: EdisioConfigEntry, registry: dr.DeviceRegistry
-) -> None:
-    """Place dans leur pièce les appareils qui viennent d'être ajoutés, une seule fois :
-    la pièce est ensuite retirée de la configuration, et un changement fait dans Home
-    Assistant n'est jamais écrasé."""
-    pending = {
-        d["pid"]: d[CONF_AREA] for d in entry.options.get(CONF_DEVICES, []) if d.get(CONF_AREA)
-    }
-    if not pending:
-        return
-    areas = ar.async_get(hass)
-    for pid, area_id in pending.items():
-        device_entry = registry.async_get_device(identifiers={(DOMAIN, pid)})
-        if device_entry is None:
-            continue
-        if areas.async_get_area(area_id) is None:
-            _LOGGER.warning("pièce choisie pour %s introuvable : appareil laissé sans pièce", pid)
-            continue
-        registry.async_update_device(device_entry.id, area_id=area_id)
-    devices = [
-        {k: v for k, v in d.items() if k != CONF_AREA} for d in entry.options.get(CONF_DEVICES, [])
-    ]
-    hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_DEVICES: devices})

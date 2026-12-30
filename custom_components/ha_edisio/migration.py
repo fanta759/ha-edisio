@@ -39,6 +39,22 @@ async def async_migrate_legacy(hass: HomeAssistant, entry: ConfigEntry, legacy_i
         # ancienne version encore installée : libérer le port série et les entités
         await hass.config_entries.async_unload(legacy_id)
 
+    # Entités d'abord : déplacer un appareil vers une autre entrée supprime les entités qui
+    # appartiennent encore à l'ancienne (registre des entités de Home Assistant).
+    entities = er.async_get(hass)
+    moved_entities = 0
+    for item in er.async_entries_for_config_entry(entities, legacy_id):
+        try:
+            entities.async_update_entity_platform(
+                item.entity_id,
+                DOMAIN,
+                new_config_entry_id=entry.entry_id,
+                new_unique_id=_new_unique_id(item.unique_id, legacy_id, entry.entry_id),
+            )
+            moved_entities += 1
+        except ValueError as err:  # entité encore chargée : elle sera recréée
+            _LOGGER.warning("entité %s non transférée : %s", item.entity_id, err)
+
     devices = dr.async_get(hass)
     moved_devices = 0
     for device in dr.async_entries_for_config_entry(devices, legacy_id):
@@ -59,20 +75,6 @@ async def async_migrate_legacy(hass: HomeAssistant, entry: ConfigEntry, legacy_i
                 new_identifiers=identifiers,
             )
         moved_devices += 1
-
-    entities = er.async_get(hass)
-    moved_entities = 0
-    for item in er.async_entries_for_config_entry(entities, legacy_id):
-        try:
-            entities.async_update_entity_platform(
-                item.entity_id,
-                DOMAIN,
-                new_config_entry_id=entry.entry_id,
-                new_unique_id=_new_unique_id(item.unique_id, legacy_id, entry.entry_id),
-            )
-            moved_entities += 1
-        except ValueError as err:  # entité encore chargée : elle sera recréée
-            _LOGGER.warning("entité %s non transférée : %s", item.entity_id, err)
 
     if legacy is not None:
         await hass.config_entries.async_remove(legacy_id)

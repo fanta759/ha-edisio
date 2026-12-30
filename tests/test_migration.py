@@ -23,19 +23,27 @@ class Device:
 class DeviceRegistry:
     def __init__(self, devices, modern=True):
         self.devices, self.modern = devices, modern
+        self.entities = None  # registre des entités, pour reproduire Home Assistant
 
     def async_update_device(self, device_id, *, new_identifiers, new_config_entry_id=None,
                             add_config_entry_id=None, remove_config_entry_id=None):
         if new_config_entry_id is not None and not self.modern:
             raise TypeError("unexpected keyword argument 'new_config_entry_id'")
         device = next(d for d in self.devices if d.id == device_id)
+        old_entry = device.config_entry_id
         device.identifiers = new_identifiers
         device.config_entry_id = new_config_entry_id or add_config_entry_id
+        # Home Assistant supprime les entités de l'appareil restées sur l'ancienne entrée
+        if self.entities is not None:
+            self.entities.entities = [
+                e for e in self.entities.entities
+                if not (e.device_id == device_id and e.config_entry_id == old_entry)
+            ]
 
 
 class Entity:
-    def __init__(self, entity_id, unique_id):
-        self.entity_id, self.unique_id = entity_id, unique_id
+    def __init__(self, entity_id, unique_id, device_id):
+        self.entity_id, self.unique_id, self.device_id = entity_id, unique_id, device_id
         self.platform, self.config_entry_id = "edisio", OLD
 
 
@@ -86,10 +94,11 @@ class MigrationTests(unittest.IsolatedAsyncioTestCase):
             Device("d-other", {("other", "x"), ("edisio", "AB000003")}),
         ], modern)
         self.entities = EntityRegistry([
-            Entity("light.salon", "AB000001"),
-            Entity("event.inter_canal_7", "AB000003_7"),
-            Entity("binary_sensor.cle_usb", f"{OLD}_dongle_problem"),
+            Entity("light.salon", "AB000001", "d-light"),
+            Entity("event.inter_canal_7", "AB000003_7", "d-other"),
+            Entity("binary_sensor.cle_usb", f"{OLD}_dongle_problem", "d-dongle"),
         ], loaded)
+        self.devices.entities = self.entities
         dr = sys.modules["homeassistant.helpers.device_registry"]
         er = sys.modules["homeassistant.helpers.entity_registry"]
         saved = (dr.async_get, dr.async_entries_for_config_entry, er.async_get,
@@ -136,8 +145,9 @@ class MigrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_entity_still_loaded_is_left_behind(self):
         with self.assertLogs("custom_components.ha_edisio.migration", "WARNING"):
             await self.migrate(loaded={"light.salon"})
-        salon = next(e for e in self.entities.entities if e.entity_id == "light.salon")
-        self.assertEqual(salon.platform, "edisio")
+        # restée sur l'ancienne entrée, Home Assistant la supprime avec le déplacement de
+        # l'appareil ; l'intégration la recrée au démarrage
+        self.assertNotIn("light.salon", [e.entity_id for e in self.entities.entities])
 
 
 if __name__ == "__main__":

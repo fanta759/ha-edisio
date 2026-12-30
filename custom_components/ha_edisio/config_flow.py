@@ -36,6 +36,7 @@ from .const import (
     TIMER_CHOICES,
 )
 from .hub import DEVICE_KIND_TO_CONFIG_KIND, DeviceConfig, EdisioHub
+from .migration import CONF_LEGACY_ENTRY, legacy_entries
 from .pyedisio import (
     SWITCH_LAYOUTS,
     channels_for_buttons,
@@ -104,6 +105,37 @@ class EdisioConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is None and legacy_entries(self.hass) and not self._async_current_entries():
+            # configuration de l'ancienne version (domaine « edisio ») : proposer de la reprendre
+            return self.async_show_menu(step_id="user", menu_options=["import_legacy", "port"])
+        return await self.async_step_port(user_input)
+
+    async def async_step_import_legacy(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Reprend réglages et appareils de l'ancienne version ; les entités suivent au démarrage."""
+        legacy = next(iter(legacy_entries(self.hass)), None)
+        if legacy is None:
+            return await self.async_step_port()
+        port = legacy.data[CONF_PORT]
+        if user_input is not None:
+            await self.async_set_unique_id(port)
+            self._abort_if_unique_id_configured()
+            return self.async_create_entry(
+                title=TITLE,
+                data={CONF_PORT: port, CONF_LEGACY_ENTRY: legacy.entry_id},
+                options=dict(legacy.options),
+            )
+        return self.async_show_form(
+            step_id="import_legacy",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "port": port,
+                "count": str(len(legacy.options.get(CONF_DEVICES, []))),
+            },
+        )
+
+    async def async_step_port(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             port = user_input[CONF_PORT].strip()
@@ -134,7 +166,7 @@ class EdisioConfigFlow(ConfigFlow, domain=DOMAIN):
             }
         )
         return self.async_show_form(
-            step_id="user",
+            step_id="port",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
         )

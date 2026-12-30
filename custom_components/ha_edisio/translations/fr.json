@@ -3,10 +3,22 @@
     "step": {
       "user": {
         "title": "Clé USB edisio",
+        "description": "Une configuration de l'ancienne version de cette intégration (domaine « edisio ») a été trouvée.",
+        "menu_options": {
+          "import_legacy": "Reprendre l'ancienne configuration (recommandé)",
+          "port": "Repartir de zéro : choisir le port série"
+        }
+      },
+      "port": {
+        "title": "Clé USB edisio",
         "description": "Choisissez le port série de la clé edisio (de préférence le chemin /dev/serial/by-id/…). Arrêtez d'abord tout autre programme qui l'utilise (par exemple le démon edisio de Jeedom).",
         "data": {
           "port": "Port série"
         }
+      },
+      "import_legacy": {
+        "title": "Reprendre l'ancienne configuration",
+        "description": "Port série : {port}. Appareils : {count}.\n\nLes réglages, les appareils et les entités de l'ancienne version sont repris : les identifiants des entités (par exemple light.salon), leurs noms et leur historique sont conservés, les automatisations continuent de fonctionner. L'ancienne configuration est ensuite supprimée.\n\nSeules les actions changent de nom : edisio.refresh devient ha_edisio.refresh."
       }
     },
     "error": {
@@ -220,7 +232,7 @@
       "message": "L'intégration edisio n'est pas chargée."
     },
     "probe_running": {
-      "message": "Une sonde est déjà en cours (action edisio.stop_probe pour l'arrêter)."
+      "message": "Une sonde est déjà en cours (action ha_edisio.stop_probe pour l'arrêter)."
     },
     "invalid_probe": {
       "message": "Réglages de sonde impossibles : {error}"

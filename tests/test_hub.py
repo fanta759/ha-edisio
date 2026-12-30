@@ -3,10 +3,10 @@ import unittest
 
 import conftest_path  # noqa: F401  (doit précéder les imports du composant)
 
-from custom_components.edisio.const import KIND_DIMMER, KIND_ON_OFF, KIND_SWITCH
-from custom_components.edisio.hub import DeviceConfig, EdisioHub
-from custom_components.edisio.pyedisio import DeviceKind, EdisioClient, EdisioError, levels
-from custom_components.edisio.pyedisio.protocol import Frame
+from custom_components.ha_edisio.const import KIND_DIMMER, KIND_ON_OFF, KIND_SWITCH
+from custom_components.ha_edisio.hub import DeviceConfig, EdisioHub
+from custom_components.ha_edisio.pyedisio import DeviceKind, EdisioClient, EdisioError, levels
+from custom_components.ha_edisio.pyedisio.protocol import Frame
 
 from sim import ACK, DIMMER, ON_OFF, SWITCH, FakeClock, FakeDongle, SimModule, wait_until  # noqa: E402
 

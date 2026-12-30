@@ -4,7 +4,7 @@ refresh:
       required: true
       selector:
         entity:
-          integration: edisio
+          integration: ha_edisio
           domain: light
           multiple: true
 probe_custom:
@@ -13,7 +13,7 @@ probe_custom:
       required: true
       selector:
         entity:
-          integration: edisio
+          integration: ha_edisio
           domain: light
     data_length:
       required: false

@@ -3,10 +3,10 @@ import asyncio
 
 import conftest_path  # noqa: F401
 
-from custom_components.edisio.const import KIND_DIMMER, KIND_ON_OFF, KIND_SWITCH
-from custom_components.edisio.hub import DeviceConfig, EdisioHub
-from custom_components.edisio.pyedisio import EdisioClient, levels
-from custom_components.edisio.pyedisio.protocol import Frame
+from custom_components.ha_edisio.const import KIND_DIMMER, KIND_ON_OFF, KIND_SWITCH
+from custom_components.ha_edisio.hub import DeviceConfig, EdisioHub
+from custom_components.ha_edisio.pyedisio import EdisioClient, levels
+from custom_components.ha_edisio.pyedisio.protocol import Frame
 
 ACK = bytes.fromhex("71680201")
 DIMMER, ON_OFF, SWITCH = "AB000001", "AB000002", "AB000003"

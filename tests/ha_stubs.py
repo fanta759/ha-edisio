@@ -71,6 +71,9 @@ class _Flow:
     def _abort_if_unique_id_configured(self):
         pass
 
+    def _async_current_entries(self):
+        return []
+
     def _async_abort_entries_match(self, match):
         pass
 
@@ -107,7 +110,8 @@ def install():
             return cls
     _module("homeassistant")
     _module("homeassistant.config_entries", ConfigEntry=_ConfigEntry, ConfigFlow=_Flow,
-            ConfigFlowResult=dict, OptionsFlow=_Flow)
+            ConfigFlowResult=dict, OptionsFlow=_Flow,
+            ConfigEntryState=enum.Enum("ConfigEntryState", "LOADED NOT_LOADED SETUP_ERROR"))
     _module("homeassistant.const", Platform=platform, EntityCategory=category,
             UnitOfElectricPotential=volt, CONF_NAME="name", ATTR_ENTITY_ID="entity_id")
     _module("homeassistant.core", HomeAssistant=object, ServiceCall=object,

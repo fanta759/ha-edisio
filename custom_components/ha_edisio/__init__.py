@@ -31,6 +31,7 @@ from .const import (
 from .entity import MODELS
 from .hub import DeviceConfig, EdisioHub
 from .pyedisio import EdisioClient, open_serial
+from .migration import CONF_LEGACY_ENTRY, async_migrate_legacy
 from .probe import async_probe, estimate_seconds, summary_markdown, variants
 
 _LOGGER = logging.getLogger(__name__)
@@ -216,6 +217,13 @@ def options_signature(options) -> tuple:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: EdisioConfigEntry) -> bool:
+    legacy_id = entry.data.get(CONF_LEGACY_ENTRY)
+    if legacy_id:
+        # reprise de l'ancienne version, avant d'ouvrir le port qu'elle occupait peut-être
+        await async_migrate_legacy(hass, entry, legacy_id)
+        hass.config_entries.async_update_entry(
+            entry, data={k: v for k, v in entry.data.items() if k != CONF_LEGACY_ENTRY}
+        )
     port = entry.data[CONF_PORT]
     recovery = _recovery_data(hass)
     pulse = entry.entry_id in recovery["pulse"]

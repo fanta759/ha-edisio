@@ -17,17 +17,17 @@ def load_real_package():
     """Exécute le vrai `__init__.py` (conftest_path n'a installé qu'un faux paquet)."""
     path = conftest_path.COMPONENT_DIR
     spec = importlib.util.spec_from_file_location(
-        "custom_components.edisio", path / "__init__.py", submodule_search_locations=[str(path)]
+        "custom_components.ha_edisio", path / "__init__.py", submodule_search_locations=[str(path)]
     )
     module = importlib.util.module_from_spec(spec)
-    sys.modules["custom_components.edisio"] = module
+    sys.modules["custom_components.ha_edisio"] = module
     spec.loader.exec_module(module)
     return module
 
 
 integration = load_real_package()
-from custom_components.edisio import config_flow  # noqa: E402
-from custom_components.edisio.pyedisio.protocol import Frame  # noqa: E402
+from custom_components.ha_edisio import config_flow  # noqa: E402
+from custom_components.ha_edisio.pyedisio.protocol import Frame  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError  # noqa: E402
 
 
@@ -60,7 +60,7 @@ class FakeDeviceRegistry:
 
 
 class FakeRegistryEntry:
-    def __init__(self, entity_id, unique_id, domain, platform="edisio", config_entry_id="entry1"):
+    def __init__(self, entity_id, unique_id, domain, platform="ha_edisio", config_entry_id="entry1"):
         self.entity_id, self.unique_id, self.domain = entity_id, unique_id, domain
         self.platform, self.config_entry_id = platform, config_entry_id
         self.name = self.original_name = None
@@ -107,20 +107,26 @@ class FakeConfigEntries:
 
     async def async_forward_entry_setups(self, entry, platforms):
         for platform in platforms:
-            module = importlib.import_module(f"custom_components.edisio.{platform.value}")
+            module = importlib.import_module(f"custom_components.ha_edisio.{platform.value}")
             await module.async_setup_entry(self.hass, entry, self.hass.add_entities)
 
     async def async_unload_platforms(self, entry, platforms):
         return True
 
-    def async_update_entry(self, entry, options=None, **kw):
-        entry.options = options
+    def async_update_entry(self, entry, options=None, data=None, **kw):
+        if options is not None:
+            entry.options = options
+        if data is not None:
+            entry.data = data
 
     def async_schedule_reload(self, entry_id):
         self.reloads.append(entry_id)
 
     def async_get_entry(self, entry_id):
         return getattr(self.hass, "entry", None)
+
+    def async_entries(self, domain=None):
+        return list(getattr(self.hass, "legacy", []))
 
 
 class FakeHass:
@@ -203,19 +209,38 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     def entities(self, cls_name):
         return [e for e in self.hass.entities if type(e).__name__ == cls_name]
 
+    async def test_setup_takes_over_the_previous_version_before_opening_the_port(self):
+        calls = []
+
+        async def fake_migrate(hass, entry, legacy_id):
+            calls.append((legacy_id, len(self.opened)))
+
+        original = integration.async_migrate_legacy
+        integration.async_migrate_legacy = fake_migrate
+        try:
+            await integration.async_unload_entry(self.hass, self.entry)
+            self.entry.data = {"port": "/dev/ttyFAKE", "legacy_entry_id": "old1"}
+            opened = len(self.opened)
+            self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+            await asyncio.gather(*self.hass.pending)
+        finally:
+            integration.async_migrate_legacy = original
+        self.assertEqual(calls, [("old1", opened)])  # avant l'ouverture du port
+        self.assertEqual(self.entry.data, {"port": "/dev/ttyFAKE"})  # une seule fois
+
     async def test_entities_are_created_per_device(self):
         self.assertEqual({e._attr_unique_id for e in self.entities("EdisioLight")}, {DIMMER, ON_OFF})
         self.assertEqual({e._attr_unique_id for e in self.entities("EdisioButtonEvent")},
                          {f"{SWITCH}_2", f"{SWITCH}_7", f"{SWITCH}_8"})
         self.assertEqual([e._attr_unique_id for e in self.entities("EdisioBatteryVoltage")],
                          [f"{SWITCH}_battery_voltage"])
-        self.assertEqual(self.registry.created[0]["identifiers"], {("edisio", "entry1")})
+        self.assertEqual(self.registry.created[0]["identifiers"], {("ha_edisio", "entry1")})
 
     async def test_probe_runs_in_background_and_reports(self):
         import tempfile
         from homeassistant.components import persistent_notification
         await integration.async_setup(self.hass, {})
-        self.assertEqual(self.hass.services.registered[("edisio", "probe_custom")]["supports_response"].name,
+        self.assertEqual(self.hass.services.registered[("ha_edisio", "probe_custom")]["supports_response"].name,
                          "OPTIONAL")
         self.dongle.custom_replies[b"\x03"] = b"\x01\x02"
         with tempfile.TemporaryDirectory() as folder:
@@ -269,7 +294,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_refresh_service_reads_each_light(self):
         await integration.async_setup(self.hass, {})
-        registered = self.hass.services.registered[("edisio", "refresh")]
+        registered = self.hass.services.registered[("ha_edisio", "refresh")]
         self.assertEqual(registered["supports_response"].name, "OPTIONAL")
         result = await integration._async_refresh(
             FakeCall(self.hass, {"entity_id": ["light.salon", "light.couloir"]}))
@@ -302,8 +327,8 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.button(2)._attr_extra_state_attributes["mode2_role"], None)
 
     async def test_button_shows_its_linked_lights(self):
-        from custom_components.edisio.event import EdisioButtonEvent
-        from custom_components.edisio.hub import DeviceConfig
+        from custom_components.ha_edisio.event import EdisioButtonEvent
+        from custom_components.ha_edisio.hub import DeviceConfig
         switch = DeviceConfig.from_dict({**device_options()["devices"][2],
                                          "links": {"7": [ON_OFF, DIMMER, "DEADBEEF"]}})
         entity = EdisioButtonEvent(self.hub, switch, 7)
@@ -341,10 +366,10 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(3):
             await self.hub.async_refresh(DIMMER)
         self.assertTrue(sensor.is_on)
-        self.assertIn(("edisio", "dongle_frozen_entry1"), issues)
+        self.assertIn(("ha_edisio", "dongle_frozen_entry1"), issues)
         self.assertEqual(self.hass.config_entries.reloads, ["entry1"])
         # rechargement : réouverture avec impulsion DTR/RTS
-        self.assertIn("entry1", self.hass.data["edisio"]["recovery"]["pulse"])
+        self.assertIn("entry1", self.hass.data["ha_edisio"]["recovery"]["pulse"])
         # toujours figée peu après : pas de nouvelle relance automatique
         self.hub._set_dongle_ok(True)
         self.hub._set_dongle_ok(False)
@@ -352,17 +377,17 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         # elle répond de nouveau : l'alerte disparaît
         self.dongle.ack = True
         await self.hub.async_refresh(DIMMER)
-        self.assertNotIn(("edisio", "dongle_frozen_entry1"), issues)
+        self.assertNotIn(("ha_edisio", "dongle_frozen_entry1"), issues)
         self.assertFalse(sensor.is_on)
 
     async def test_setup_pulses_control_lines_only_after_a_recovery(self):
         self.assertEqual(self.opened, [{"pulse_lines": False}])
-        self.hass.data["edisio"]["recovery"]["pulse"].add("entry1")
+        self.hass.data["ha_edisio"]["recovery"]["pulse"].add("entry1")
         await integration.async_unload_entry(self.hass, self.entry)
         self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
         await asyncio.gather(*self.hass.pending)
         self.assertEqual(self.opened[-1], {"pulse_lines": True})
-        self.assertNotIn("entry1", self.hass.data["edisio"]["recovery"]["pulse"])
+        self.assertNotIn("entry1", self.hass.data["ha_edisio"]["recovery"]["pulse"])
 
     async def test_signature_includes_associations(self):
         options = device_options()
@@ -377,10 +402,10 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sensor._attr_native_value, 3.0)
 
     async def test_remove_device_from_ui(self):
-        entry_device = type("D", (), {"identifiers": {("edisio", DIMMER)}})()
+        entry_device = type("D", (), {"identifiers": {("ha_edisio", DIMMER)}})()
         self.assertTrue(await integration.async_remove_config_entry_device(self.hass, self.entry, entry_device))
         self.assertEqual([d["pid"] for d in self.entry.options["devices"]], [ON_OFF, SWITCH])
-        dongle = type("D", (), {"identifiers": {("edisio", "entry1")}})()
+        dongle = type("D", (), {"identifiers": {("ha_edisio", "entry1")}})()
         self.assertFalse(await integration.async_remove_config_entry_device(self.hass, self.entry, dongle))
 
 
@@ -389,7 +414,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         flow = config_flow.EdisioConfigFlow()
         flow.hass = FakeHass()
         form = await flow.async_step_user()
-        self.assertEqual((form["type"], form["step_id"]), ("form", "user"))
+        self.assertEqual((form["type"], form["step_id"]), ("form", "port"))  # pas d'ancienne config
         original = config_flow._async_test_port
         try:
             async def fail(port):
@@ -409,6 +434,23 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["options"], {"devices": [], "poll_interval": 60})
         self.assertEqual(flow.unique_id, "/dev/x")
 
+    async def test_previous_version_configuration_is_offered_and_taken_over(self):
+        flow = config_flow.EdisioConfigFlow()
+        flow.hass = FakeHass()
+        legacy = FakeEntry(device_options())
+        legacy.entry_id, legacy.data = "old1", {"port": "/dev/serial/by-id/usb-edisio"}
+        flow.hass.legacy = [legacy]
+        menu = await flow.async_step_user()
+        self.assertEqual((menu["type"], menu["menu_options"]), ("menu", ["import_legacy", "port"]))
+        form = await flow.async_step_import_legacy()
+        self.assertEqual(form["description_placeholders"],
+                         {"port": "/dev/serial/by-id/usb-edisio", "count": "3"})
+        result = await flow.async_step_import_legacy({})
+        self.assertEqual(result["type"], "create_entry")
+        self.assertEqual(result["data"], {"port": "/dev/serial/by-id/usb-edisio", "legacy_entry_id": "old1"})
+        self.assertEqual(result["options"], device_options())
+        self.assertEqual(flow.unique_id, "/dev/serial/by-id/usb-edisio")
+
     def options_flow(self, hub=None):
         flow = config_flow.EdisioOptionsFlow()
         flow.hass = FakeHass()
@@ -426,8 +468,8 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def listening_hub(self):
         dongle = FakeDongle([])
-        from custom_components.edisio.pyedisio import EdisioClient
-        from custom_components.edisio.hub import EdisioHub
+        from custom_components.ha_edisio.pyedisio import EdisioClient
+        from custom_components.ha_edisio.hub import EdisioHub
         client = EdisioClient(dongle.reader, dongle)
         await client.start()
         hub = EdisioHub(client, [])
@@ -490,8 +532,8 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_add_device_with_heard_switch(self):
         dongle = FakeDongle([])
-        from custom_components.edisio.pyedisio import EdisioClient
-        from custom_components.edisio.hub import EdisioHub
+        from custom_components.ha_edisio.pyedisio import EdisioClient
+        from custom_components.ha_edisio.hub import EdisioHub
         client = EdisioClient(dongle.reader, dongle)
         await client.start()
         hub = EdisioHub(client, [])
@@ -521,8 +563,8 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_suggested_button_count_follows_heard_channels(self):
         dongle = FakeDongle([])
-        from custom_components.edisio.pyedisio import EdisioClient
-        from custom_components.edisio.hub import EdisioHub
+        from custom_components.ha_edisio.pyedisio import EdisioClient
+        from custom_components.ha_edisio.hub import EdisioHub
         client = EdisioClient(dongle.reader, dongle)
         await client.start()
         hub = EdisioHub(client, [])

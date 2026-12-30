@@ -1,5 +1,5 @@
 {
-  "domain": "edisio",
+  "domain": "ha_edisio",
   "name": "edisio",
   "codeowners": [
     "@fanta759"
@@ -11,11 +11,11 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/fanta759/ha-edisio/issues",
   "loggers": [
-    "custom_components.edisio",
-    "custom_components.edisio.pyedisio"
+    "custom_components.ha_edisio",
+    "custom_components.ha_edisio.pyedisio"
   ],
   "requirements": [
     "pyserial-asyncio-fast>=0.11"
   ],
-  "version": "0.1.11"
+  "version": "0.2.0"
 }

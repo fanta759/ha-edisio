@@ -1,6 +1,8 @@
 """Constantes de l'intégration edisio (aucune dépendance à Home Assistant)."""
 
-DOMAIN = "edisio"
+DOMAIN = "ha_edisio"
+# domaine des versions 0.1.x jusqu'à 0.1.11 : sa configuration est reprise au premier démarrage
+LEGACY_DOMAIN = "edisio"
 
 CONF_PORT = "port"
 CONF_DEVICES = "devices"

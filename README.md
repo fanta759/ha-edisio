@@ -2,25 +2,39 @@
 
 Intégration personnalisée pour la clé USB **edisio** : micro-modules d'éclairage on/off et
 variateurs, et boutons des interrupteurs sans fil. Elle s'appuie sur la bibliothèque
-[`pyedisio`](pyedisio) (copiée dans `custom_components/edisio/pyedisio`, car elle n'est
+[`pyedisio`](pyedisio) (copiée dans `custom_components/ha_edisio/pyedisio`, car elle n'est
 pas publiée sur PyPI).
 
-> **État : première version, non essayée sur un vrai Home Assistant.** La logique
-> (`hub.py`) et la bibliothèque sont testées avec un faux dongle reproduisant les
-> comportements constatés sur le matériel. La partie Home Assistant (assistants, entités)
-> n'a été exercée qu'avec de faux modules Home Assistant : elle peut demander des
-> corrections à la première utilisation réelle. Les journaux (`custom_components.edisio`)
-> serviront à les trouver.
+> **État :** utilisée au quotidien avec un variateur ED-LI-07, un module on/off ED-LI-02 et
+> des interrupteurs sans fil. Les autres modules edisio (volets, capteurs, chauffage) ne sont
+> pas pris en charge faute de matériel pour les essayer. Domaine Home Assistant : `ha_edisio`.
 
 ## Installation
 
 1. Arrêter tout autre programme qui utilise la clé (démon edisio de Jeedom).
-2. Copier le dossier `custom_components/edisio` dans le dossier `config/custom_components/`
+2. Copier le dossier `custom_components/ha_edisio` dans le dossier `config/custom_components/`
    de Home Assistant, puis redémarrer. Avec HACS : *Dépôts personnalisés* →
    `https://github.com/fanta759/ha-edisio`, catégorie *Intégration*.
 3. Brancher la clé sur la machine de Home Assistant (avec une machine virtuelle, transmettre
    le périphérique USB). Elle apparaît sous `/dev/serial/by-id/usb-FTDI_…`.
 4. *Paramètres → Appareils et services → Ajouter une intégration → edisio*, puis choisir le port.
+
+### Mise à jour depuis la version 0.1.11 ou antérieure (domaine `edisio`)
+
+Le domaine est devenu `ha_edisio` en 0.2.0 (un autre projet utilise déjà `edisio`). La
+configuration est reprise, sans rien ressaisir :
+
+1. Faire une **sauvegarde** de Home Assistant (*Paramètres → Système → Sauvegardes*).
+2. Mettre à jour avec HACS, puis vérifier que l'ancien dossier `config/custom_components/edisio`
+   a disparu (le supprimer sinon) et redémarrer. L'ancienne intégration apparaît alors comme
+   introuvable : c'est normal.
+3. *Ajouter une intégration → edisio* → **Reprendre l'ancienne configuration**. Réglages,
+   appareils, associations et entités sont repris : les identifiants des entités
+   (`light.salon`…), leurs noms et leur historique sont conservés, et l'ancienne configuration
+   est supprimée.
+4. Seules les **actions** changent de nom : `edisio.refresh` devient `ha_edisio.refresh` (de même
+   pour `probe_custom` et `stop_probe`) ; à corriger dans les automatisations et scripts qui
+   les appellent.
 
 ## Ajouter des appareils
 
@@ -71,7 +85,7 @@ ou `null`).
   association, télécommande non configurée) n'est alors plus vu.
   **Voir les associations** : la première fenêtre de cette option les résume pour tous les
   interrupteurs, et chaque entité bouton porte l'attribut `linked_lights`.
-* **Relire l'état à la demande** : action `edisio.refresh` (une ou plusieurs lumières ; la réponse
+* **Relire l'état à la demande** : action `ha_edisio.refresh` (une ou plusieurs lumières ; la réponse
   indique pour chacune si l'état a été lu), ou `homeassistant.update_entity`.
 * **Commandes vérifiées** : l'intégration relit l'état 1 s après chaque commande ; si le module ne
   l'a pas appliquée (allumage, extinction ou pas de luminosité différent), elle la renvoie, 2 fois au
@@ -132,11 +146,11 @@ toute modification de la bibliothèque.
 
 Le format de la lecture des paramètres (`READ_CUSTOM`, 0x23) est inconnu : jusqu'ici, toutes les
 variantes essayées ont reçu la même réponse `00 64`, quel que soit le réglage du module. L'action
-`edisio.probe_custom` balaie l'octet de données et regroupe les réponses identiques. **Lecture
+`ha_edisio.probe_custom` balaie l'octet de données et regroupe les réponses identiques. **Lecture
 seule** : la bibliothèque n'émet jamais `SAVE_CUSTOM` (0x24) ni `DEL_ALL` (0x18).
 
 ```yaml
-action: edisio.probe_custom
+action: ha_edisio.probe_custom
 data:
   entity_id: light.salon
   data_length: 1      # 0 (sans données), 1 (octet balayé) ou 2 (octet balayé + second_byte fixe)
@@ -149,7 +163,7 @@ data:
 La sonde tourne en arrière-plan (256 valeurs ≈ 8 min ; la réponse de l'action donne l'estimation).
 Pendant ce temps, les relectures de l'intégration attendent ; les commandes restent possibles.
 Le compte rendu arrive par une **notification**, dans le journal et dans un fichier
-`edisio_probe_<date>.json` du dossier de configuration. `edisio.stop_probe` l'arrête (compte rendu
+`edisio_probe_<date>.json` du dossier de configuration. `ha_edisio.stop_probe` l'arrête (compte rendu
 partiel publié). La sonde s'interrompt si la clé se fige.
 
 Méthode suggérée : sonder un module, changer **un seul** réglage (minuterie, meshing, mode
@@ -157,7 +171,7 @@ variateur), sonder de nouveau avec une autre note, puis comparer les réponses.
 
 ## Dépannage : journaux
 
-Les messages de l'intégration portent le nom `custom_components.edisio`.
+Les messages de l'intégration portent le nom `custom_components.ha_edisio`.
 
 1. **Voir les journaux** : *Paramètres → Système → Journaux*. Choisir « Home Assistant Core » dans
    le sélecteur, filtrer sur `edisio` ; « Afficher les journaux bruts » permet de tout copier.
@@ -170,7 +184,7 @@ Les messages de l'intégration portent le nom `custom_components.edisio`.
    logger:
      default: warning
      logs:
-       custom_components.edisio: debug
+       custom_components.ha_edisio: debug
    ```
 4. **En ligne de commande** (HAOS, module *Terminal & SSH*) : `ha core logs | grep -i edisio`.
 

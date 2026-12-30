@@ -2,7 +2,7 @@ import unittest
 
 import conftest_path  # noqa: F401
 
-from custom_components.edisio.probe import _ranges, summarize, variants
+from custom_components.ha_edisio.probe import _ranges, summarize, variants
 
 
 class ProbeHelpersTests(unittest.TestCase):

@@ -1,5 +1,5 @@
 """Icône générique edisio pour Home Assistant : ampoule et ondes radio sur disque dégradé."""
-# Usage : python scripts/draw_icon.py custom_components/edisio/brand   (nécessite Pillow)
+# Usage : python scripts/draw_icon.py custom_components/ha_edisio/brand   (nécessite Pillow)
 import math
 import sys
 from PIL import Image, ImageDraw, ImageFilter

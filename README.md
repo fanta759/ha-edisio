@@ -46,6 +46,9 @@ configuration est reprise, sans rien ressaisir :
   qu'à donner un nom.
 * **Saisir son identifiant** (8 caractères hexadécimaux).
 
+L'écran de l'appareil propose aussi une **pièce** (facultative) : elle est attribuée à l'appareil
+à sa création, et se change ensuite comme d'habitude dans la page de l'appareil.
+
 | Type | Modèles vus | Entités |
 |---|---|---|
 | Variateur | ED-LI-07 | `light` (luminosité) |

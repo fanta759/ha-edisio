@@ -14,6 +14,7 @@ CONF_BUTTONS = "buttons"
 CONF_LINKS = "links"
 CONF_DIMMING = "dimming"
 CONF_TIMER = "timer"
+CONF_AREA = "area"  # pièce choisie à l'ajout, appliquée une fois à la création de l'appareil
 
 DEFAULT_POLL_INTERVAL = 60  # secondes
 TX_GUARD = 0.3  # silence (s) imposé après une réception avant d'émettre une trame

@@ -46,7 +46,11 @@
         "title": "Appareil {pid}",
         "data": {
           "name": "Nom",
-          "kind": "Type d'appareil"
+          "kind": "Type d'appareil",
+          "area": "Pièce"
+        },
+        "data_description": {
+          "area": "Facultatif. Pourra être changée ensuite dans la page de l'appareil."
         }
       },
       "remove_device": {

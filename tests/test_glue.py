@@ -49,11 +49,21 @@ class FakeEntry:
 
 class FakeDeviceRegistry:
     def __init__(self):
-        self.created, self.removed = [], []
+        self.created, self.removed, self.areas = [], [], {}
+        self.by_ident = {}
 
     def async_get_or_create(self, **kw):
         self.created.append(kw)
-        return type("DeviceEntry", (), {"id": f"device-{len(self.created)}"})()
+        ident = next(iter(kw["identifiers"]))
+        if ident not in self.by_ident:
+            self.by_ident[ident] = type("DeviceEntry", (), {"id": f"device-{len(self.by_ident) + 1}"})()
+        return self.by_ident[ident]
+
+    def async_get_device(self, identifiers):
+        return self.by_ident.get(next(iter(identifiers)))
+
+    def async_update_device(self, device_id, **kw):
+        self.areas[device_id] = kw["area_id"]
 
     def async_remove_device(self, device_id):
         self.removed.append(device_id)
@@ -227,6 +237,21 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             integration.async_migrate_legacy = original
         self.assertEqual(calls, [("old1", opened)])  # avant l'ouverture du port
         self.assertEqual(self.entry.data, {"port": "/dev/ttyFAKE"})  # une seule fois
+
+    async def test_area_chosen_when_adding_is_applied_once(self):
+        known = {"area_cuisine"}
+        sys.modules["homeassistant.helpers.area_registry"].async_get = lambda hass: type(
+            "Areas", (), {"async_get_area": staticmethod(lambda a: a if a in known else None)})()
+        await integration.async_unload_entry(self.hass, self.entry)
+        devices = self.entry.options["devices"]
+        devices[1]["area"] = "area_cuisine"
+        devices[2]["area"] = "area_supprimee"
+        self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+        await asyncio.gather(*self.hass.pending)
+        couloir = self.registry.async_get_device({("ha_edisio", ON_OFF)})
+        self.assertEqual(self.registry.areas, {couloir.id: "area_cuisine"})  # pièce inconnue ignorée
+        # retirée de la configuration : un changement fait ensuite dans HA n'est pas écrasé
+        self.assertFalse(any("area" in d for d in self.entry.options["devices"]))
 
     async def test_entities_are_created_per_device(self):
         self.assertEqual({e._attr_unique_id for e in self.entities("EdisioLight")}, {DIMMER, ON_OFF})
@@ -595,6 +620,17 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(done["data"]["devices"][-1],
                          {"pid": "11223344", "name": "Cuisine", "kind": "on_off", "channels": [], "buttons": 0, "links": {},
                           "dimming": True, "timer": 0})
+
+    async def test_area_is_kept_when_adding_a_device(self):
+        flow = self.options_flow()
+        await flow.async_step_add_device_manual({"pid": "11223344"})
+        done = await flow.async_step_add_device_details({"name": "Cuisine", "kind": "on_off", "area": "cuisine"})
+        self.assertEqual(done["data"]["devices"][-1]["area"], "cuisine")
+        flow = self.options_flow()
+        await flow.async_step_add_device_manual({"pid": "55667788"})
+        await flow.async_step_add_device_details({"name": "Inter", "kind": "switch", "area": "salon"})
+        done = await flow.async_step_add_switch_buttons({"buttons": "2"})
+        self.assertEqual(done["data"]["devices"][-1]["area"], "salon")
 
     async def test_edit_number_of_buttons(self):
         flow = self.options_flow()

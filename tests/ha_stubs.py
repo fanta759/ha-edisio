@@ -128,6 +128,7 @@ def install():
             SelectSelector=_Config, SelectSelectorConfig=_Config, SelectOptionDict=dict,
             SelectSelectorMode=enum.Enum("SelectSelectorMode", "DROPDOWN LIST"),
             NumberSelector=_Config, NumberSelectorConfig=_Config, BooleanSelector=_Config,
+            AreaSelector=_Config,
             NumberSelectorMode=enum.Enum("NumberSelectorMode", "BOX SLIDER"))
     issues = _module("homeassistant.helpers.issue_registry", created={},
                      IssueSeverity=enum.Enum("IssueSeverity", {"ERROR": "error", "WARNING": "warning"}))
@@ -136,6 +137,7 @@ def install():
     issues.async_delete_issue = lambda hass, domain, issue_id: issues.created.pop((domain, issue_id), None)
     helpers.issue_registry = issues
     helpers.device_registry = registry
+    helpers.area_registry = _module("homeassistant.helpers.area_registry", async_get=None)
     helpers.entity_registry = entity_registry
     helpers.config_validation = _module("homeassistant.helpers.config_validation",
                                         config_entry_only_config_schema=lambda domain: {}, entity_id=str,

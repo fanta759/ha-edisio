@@ -16,6 +16,7 @@ from homeassistant.helpers import selector
 
 from .const import (
     ALL_KINDS,
+    CONF_AREA,
     CONF_BUTTONS,
     CONF_DEVICES,
     CONF_KIND,
@@ -182,6 +183,7 @@ class EdisioOptionsFlow(OptionsFlow):
 
     def __init__(self) -> None:
         self._pid: str | None = None
+        self._area: str | None = None
         self._name: str = ""
         self._listen_task: asyncio.Task | None = None
         self._candidates: list[str] = []
@@ -197,6 +199,13 @@ class EdisioOptionsFlow(OptionsFlow):
 
     def _labels(self) -> dict[str, str]:
         return _KIND_LABELS.get(self.hass.config.language[:2], _KIND_LABELS["en"])
+
+    def _new_device(self, device: DeviceConfig) -> dict:
+        """Appareil ajouté, avec la pièce choisie : elle est appliquée au prochain chargement."""
+        data = device.as_dict()
+        if self._area:
+            data[CONF_AREA] = self._area
+        return data
 
     def _save(self, **changes) -> ConfigFlowResult:
         return self.async_create_entry(title="", data={**self.config_entry.options, **changes})
@@ -344,10 +353,11 @@ class EdisioOptionsFlow(OptionsFlow):
 
         if user_input is not None:
             self._name = user_input[CONF_NAME].strip()
+            self._area = user_input.get(CONF_AREA) or None
             if user_input[CONF_KIND] == KIND_SWITCH:
                 return await self.async_step_add_switch_buttons()
             device = DeviceConfig(self._pid, self._name, user_input[CONF_KIND])
-            return self._save(**{CONF_DEVICES: [*self._devices(), device.as_dict()]})
+            return self._save(**{CONF_DEVICES: [*self._devices(), self._new_device(device)]})
 
         schema = vol.Schema(
             {
@@ -359,6 +369,7 @@ class EdisioOptionsFlow(OptionsFlow):
                         mode=selector.SelectSelectorMode.LIST,
                     )
                 ),
+                vol.Optional(CONF_AREA): selector.AreaSelector(),
             }
         )
         return self.async_show_form(
@@ -377,7 +388,7 @@ class EdisioOptionsFlow(OptionsFlow):
             device = DeviceConfig(
                 self._pid, self._name, KIND_SWITCH, channels_for_buttons(buttons), buttons
             )
-            return self._save(**{CONF_DEVICES: [*self._devices(), device.as_dict()]})
+            return self._save(**{CONF_DEVICES: [*self._devices(), self._new_device(device)]})
         hub = self._hub()
         heard = hub.heard.get(self._pid) if hub is not None else None
         suggested = smallest_layout_containing(heard.channels) if heard and heard.channels else 2

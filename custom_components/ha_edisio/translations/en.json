@@ -46,7 +46,11 @@
         "title": "Device {pid}",
         "data": {
           "name": "Name",
-          "kind": "Device type"
+          "kind": "Device type",
+          "area": "Area"
+        },
+        "data_description": {
+          "area": "Optional. Can be changed later on the device page."
         }
       },
       "remove_device": {

@@ -14,12 +14,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
 from .const import (
+    CONF_AREA,
     CONF_DEVICES,
     CONF_PORT,
     CONF_POLL_INTERVAL,
@@ -322,6 +324,8 @@ def _register_devices(
         except TypeError:  # Home Assistant ancien : seul le paramètre via_device existe
             registry.async_get_or_create(**details, via_device=(DOMAIN, entry.entry_id))
 
+    _apply_new_device_areas(hass, entry, registry)
+
     keep = {d.pid for d in devices} | {entry.entry_id}
     for device_entry in dr.async_entries_for_config_entry(registry, entry.entry_id):
         owned = {ident[1] for ident in device_entry.identifiers if ident[0] == DOMAIN}
@@ -374,3 +378,29 @@ def _persist_channel(hass: HomeAssistant, entry: EdisioConfigEntry, pid: str, ch
                 entry, options={**entry.options, CONF_DEVICES: devices}
             )
             return
+
+
+def _apply_new_device_areas(
+    hass: HomeAssistant, entry: EdisioConfigEntry, registry: dr.DeviceRegistry
+) -> None:
+    """Place dans leur pièce les appareils qui viennent d'être ajoutés, une seule fois :
+    la pièce est ensuite retirée de la configuration, et un changement fait dans Home
+    Assistant n'est jamais écrasé."""
+    pending = {
+        d["pid"]: d[CONF_AREA] for d in entry.options.get(CONF_DEVICES, []) if d.get(CONF_AREA)
+    }
+    if not pending:
+        return
+    areas = ar.async_get(hass)
+    for pid, area_id in pending.items():
+        device_entry = registry.async_get_device(identifiers={(DOMAIN, pid)})
+        if device_entry is None:
+            continue
+        if areas.async_get_area(area_id) is None:
+            _LOGGER.warning("pièce choisie pour %s introuvable : appareil laissé sans pièce", pid)
+            continue
+        registry.async_update_device(device_entry.id, area_id=area_id)
+    devices = [
+        {k: v for k, v in d.items() if k != CONF_AREA} for d in entry.options.get(CONF_DEVICES, [])
+    ]
+    hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_DEVICES: devices})

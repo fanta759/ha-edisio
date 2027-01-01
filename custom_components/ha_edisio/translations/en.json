@@ -3,22 +3,10 @@
     "step": {
       "user": {
         "title": "edisio USB dongle",
-        "description": "A configuration of the previous version of this integration (\"edisio\" domain) was found.",
-        "menu_options": {
-          "import_legacy": "Take over the previous configuration (recommended)",
-          "port": "Start from scratch: choose the serial port"
-        }
-      },
-      "port": {
-        "title": "edisio USB dongle",
         "description": "Choose the serial port of the edisio dongle (preferably the /dev/serial/by-id/… path). Stop any other program using it first (for example the Jeedom edisio daemon).",
         "data": {
           "port": "Serial port"
         }
-      },
-      "import_legacy": {
-        "title": "Take over the previous configuration",
-        "description": "Serial port: {port}. Devices: {count}.\n\nSettings, devices and entities of the previous version are taken over: entity IDs (e.g. light.salon), their names and history are kept, automations keep working. The previous configuration is then removed.\n\nOnly actions are renamed: edisio.refresh becomes ha_edisio.refresh."
       }
     },
     "error": {

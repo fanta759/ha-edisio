@@ -216,25 +216,6 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     def entities(self, cls_name):
         return [e for e in self.hass.entities if type(e).__name__ == cls_name]
 
-    async def test_setup_takes_over_the_previous_version_before_opening_the_port(self):
-        calls = []
-
-        async def fake_migrate(hass, entry, legacy_id):
-            calls.append((legacy_id, len(self.opened)))
-
-        original = integration.async_migrate_legacy
-        integration.async_migrate_legacy = fake_migrate
-        try:
-            await integration.async_unload_entry(self.hass, self.entry)
-            self.entry.data = {"port": "/dev/ttyFAKE", "legacy_entry_id": "old1"}
-            opened = len(self.opened)
-            self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
-            await asyncio.gather(*self.hass.pending)
-        finally:
-            integration.async_migrate_legacy = original
-        self.assertEqual(calls, [("old1", opened)])  # avant l'ouverture du port
-        self.assertEqual(self.entry.data, {"port": "/dev/ttyFAKE"})  # une seule fois
-
     async def test_area_chosen_when_adding_is_applied_once(self):
         known = {"area_cuisine"}
         sys.modules["homeassistant.helpers.area_registry"].async_get = lambda hass: type(
@@ -436,7 +417,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         flow = config_flow.EdisioConfigFlow()
         flow.hass = FakeHass()
         form = await flow.async_step_user()
-        self.assertEqual((form["type"], form["step_id"]), ("form", "port"))  # pas d'ancienne config
+        self.assertEqual((form["type"], form["step_id"]), ("form", "user"))
         original = config_flow._async_test_port
         try:
             async def fail(port):
@@ -456,22 +437,16 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["options"], {"devices": [], "poll_interval": 60})
         self.assertEqual(flow.unique_id, "/dev/x")
 
-    async def test_previous_version_configuration_is_offered_and_taken_over(self):
+    async def test_entries_of_the_edisio_domain_are_never_offered(self):
+        # le domaine « edisio » est aussi celui d'Edisio Connect : aucune reprise proposée
         flow = config_flow.EdisioConfigFlow()
         flow.hass = FakeHass()
-        legacy = FakeEntry(device_options())
-        legacy.entry_id, legacy.data = "old1", {"port": "/dev/serial/by-id/usb-edisio"}
-        flow.hass.legacy = [legacy]
-        menu = await flow.async_step_user()
-        self.assertEqual((menu["type"], menu["menu_options"]), ("menu", ["import_legacy", "port"]))
-        form = await flow.async_step_import_legacy()
-        self.assertEqual(form["description_placeholders"],
-                         {"port": "/dev/serial/by-id/usb-edisio", "count": "3"})
-        result = await flow.async_step_import_legacy({})
-        self.assertEqual(result["type"], "create_entry")
-        self.assertEqual(result["data"], {"port": "/dev/serial/by-id/usb-edisio", "legacy_entry_id": "old1"})
-        self.assertEqual(result["options"], device_options())
-        self.assertEqual(flow.unique_id, "/dev/serial/by-id/usb-edisio")
+        other = FakeEntry(device_options())
+        other.entry_id, other.data = "other1", {"port": "/dev/serial/by-id/usb-other"}
+        flow.hass.legacy = [other]
+        form = await flow.async_step_user()
+        self.assertEqual((form["type"], form["step_id"]), ("form", "user"))
+        self.assertFalse(hasattr(flow, "async_step_import_legacy"))
 
     def options_flow(self, hub=None):
         flow = config_flow.EdisioOptionsFlow()

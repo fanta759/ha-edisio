@@ -19,22 +19,20 @@ pas publiée sur PyPI).
    le périphérique USB). Elle apparaît sous `/dev/serial/by-id/usb-FTDI_…`.
 4. *Paramètres → Appareils et services → Ajouter une intégration → edisio*, puis choisir le port.
 
-### Mise à jour depuis la version 0.1.11 ou antérieure (domaine `edisio`)
+### Mise à jour depuis la version 0.1.11 ou antérieure
 
-Le domaine est devenu `ha_edisio` en 0.2.0 (un autre projet utilise déjà `edisio`). La
-configuration est reprise, sans rien ressaisir :
+Le domaine de l'intégration est devenu `ha_edisio` en 0.2.0, car `edisio` est déjà utilisé par
+une autre intégration. La configuration n'est pas reprise automatiquement : il faut refaire
+l'installation.
 
-1. Faire une **sauvegarde** de Home Assistant (*Paramètres → Système → Sauvegardes*).
-2. Mettre à jour avec HACS, puis vérifier que l'ancien dossier `config/custom_components/edisio`
-   a disparu (le supprimer sinon) et redémarrer. L'ancienne intégration apparaît alors comme
-   introuvable : c'est normal.
-3. *Ajouter une intégration → edisio* → **Reprendre l'ancienne configuration**. Réglages,
-   appareils, associations et entités sont repris : les identifiants des entités
-   (`light.salon`…), leurs noms et leur historique sont conservés, et l'ancienne configuration
-   est supprimée.
-4. Seules les **actions** changent de nom : `edisio.refresh` devient `ha_edisio.refresh` (de même
-   pour `probe_custom` et `stop_probe`) ; à corriger dans les automatisations et scripts qui
-   les appellent.
+1. Noter les appareils configurés (identifiant, nom, type, nombre de boutons des
+   interrupteurs), les associations et les réglages.
+2. Supprimer l'ancienne intégration (*Paramètres → Appareils et services*), puis son dossier
+   `config/custom_components/edisio`, et redémarrer.
+3. Installer la nouvelle version et ajouter l'intégration (voir plus haut), puis ajouter de
+   nouveau les appareils.
+4. Les actions s'appellent désormais `ha_edisio.refresh`, `ha_edisio.probe_custom` et
+   `ha_edisio.stop_probe` : les corriger dans les automatisations et scripts qui les appellent.
 
 ## Ajouter des appareils
 
